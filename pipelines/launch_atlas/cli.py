@@ -101,7 +101,8 @@ def parser() -> argparse.ArgumentParser:
     warehouse_load.add_argument("--dataset-prefix", default="space_launch_atlas")
     warehouse_load.add_argument("--location", required=True)
     warehouse_run = commands.add_parser(
-        "warehouse-run", help="Cloud write: run load → dbt → checks; optionally activate reporting"
+        "warehouse-run",
+        help="Cloud write: run load -> dbt -> checks; optionally activate reporting",
     )
     warehouse_run.add_argument("--project-id", default=os.getenv("GCP_PROJECT_ID"))
     warehouse_run.add_argument("--location", default=os.getenv("GCP_LOCATION"))
