@@ -10,7 +10,7 @@ PowerShell from the repository root unless stated otherwise. Design is in
 
 | Label | Meaning |
 |---|---|
-| **Tested** | Ran successfully on 2026-11-28. Commands that write pipeline data used a temporary data folder |
+| **Tested** | Ran successfully on 2026-11-28, or on the date shown with the label. Commands that write pipeline data used a temporary data folder |
 | **Not run** | Taken from the code or configuration; not run in that review |
 | **Unverified** | A website step; check the button names on screen |
 
@@ -785,7 +785,27 @@ curl.exe -s --max-time 90 https://space-launch-atlas.onrender.com/healthz
 
 Expected: `ok`. This proves only that the process is up. Also open the site and check that
 pages load and show the expected data date and release. A sleeping free instance can take
-a while to answer.
+a while to answer. A newly deployed one has to load its data again; on 2026-11-29 the first
+page took more than 10 seconds.
+
+### Check which version is deployed
+
+**Tested** 2026-11-29. The app shows no code version, but Render reports each deployment to
+GitHub. List recent deployments with their commit:
+
+```powershell
+gh api 'repos/RM3006/orbital-pulse/deployments?per_page=3' --jq '.[] | [.id, .sha[0:7], .created_at] | @tsv'
+```
+
+Then read the state of the newest one:
+
+```powershell
+$id = gh api 'repos/RM3006/orbital-pulse/deployments?per_page=1' --jq '.[0].id'
+gh api "repos/RM3006/orbital-pulse/deployments/$id/statuses" --jq '.[0].state'
+```
+
+Expected: the newest commit matches `git rev-parse --short origin/main` (after
+`git fetch origin`), and the state is `success`.
 
 ### First deployment, redeploy and rollback
 
@@ -911,14 +931,36 @@ calls the live API outside the shared request ledger.
 
 Merging into the branch Render watches can redeploy the public app once checks pass.
 
-**Not run** as written. Start a branch from the latest `main`:
+**Tested** on 2026-11-28 and 2026-11-29, with real names and numbers in place of the
+placeholders.
+
+### Private commit email
+
+Set it once in each new clone, before the first commit, so that commits do not carry a
+personal address. GitHub shows your private address under **Settings → Emails**. Also turn
+on **Keep my email addresses private** there, so that merges made on GitHub use it
+(**unverified** website step).
+
+```powershell
+git config --local user.email '<private-address>@users.noreply.github.com'
+```
+
+```powershell
+git config user.email
+```
+
+Expected: the private address.
+
+### Branch and commit
+
+Start a branch from the latest `main`:
 
 ```powershell
 git fetch origin
 ```
 
 ```powershell
-git switch -c '<type>/<short-name>' origin/main
+git switch -c '<type>/<short-name>' origin/main --no-track
 ```
 
 Review changes, then commit with a [conventional message](https://www.conventionalcommits.org/)
@@ -936,6 +978,16 @@ git add '<files>'
 git commit -m 'docs: describe the change'
 ```
 
+### Close the work before merging
+
+In Claude Code, type `/finish-step` on the work branch, before merging. It runs the checks
+and updates the documents. Commit those updates with the work, so that they reach `main` in
+the same pull request. If the work is already merged, it asks which merge to review, and
+the updates need their own pull request. This form of the skill is **not run** yet; its Git
+commands were **tested** on 2026-11-29.
+
+### Pull request and merge
+
 `CHANGES` The repository is public:
 
 ```powershell
@@ -943,15 +995,30 @@ git push -u origin '<type>/<short-name>'
 ```
 
 ```powershell
-gh pr create --base main
+gh pr create --base main --title 'docs: describe the change' --body-file '<description-file.md>'
 ```
+
+A pull request shows **four checks**: Linux and Windows, once for the push and once for the
+pull request. The second pair can start after the first has passed, so wait until all four
+pass:
 
 ```powershell
-gh pr checks
+gh pr view '<number>' --json mergeStateStatus,statusCheckRollup
 ```
 
-Merge only after both checks pass. Never commit credentials, `.env.local`, raw data, state,
-Terraform state or variable files.
+Expected: four checks with conclusion `SUCCESS`, and `mergeStateStatus` `CLEAN`.
+
+`CHANGES` Merging updates `main` and can redeploy the app. `--match-head-commit` refuses the
+merge if the branch changed after you reviewed it:
+
+```powershell
+gh pr merge '<number>' --merge --match-head-commit '<full-commit-id>'
+```
+
+Afterwards, run [Check the app](#check-the-app) and
+[Check which version is deployed](#check-which-version-is-deployed).
+
+Never commit credentials, `.env.local`, raw data, state, Terraform state or variable files.
 
 ## Data folder
 

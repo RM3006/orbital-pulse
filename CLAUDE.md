@@ -81,4 +81,4 @@ Release 1 covers launch analytics. Satellite and spacecraft detail belongs to re
 - Record project decisions in `docs/decisions.md`, not only in Claude's memory.
 - Keep `README.md` and decisions accurate. Update `docs/operations.md` when a command
   changes. Update the roadmap's status when finishing a Step.
-- I close a Step with `/finish-step`.
+- I close a Step with `/finish-step`, on its branch, before merging.
