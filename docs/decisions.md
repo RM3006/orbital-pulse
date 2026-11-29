@@ -105,6 +105,8 @@ Decided on 2026-11-28.
 | 078 | One home for each fact. The project brief is merged into the README; status lives in the roadmap; the infrastructure README, metric document and three mockup notes are removed | The same status appeared in up to eight files, with stale and conflicting statements | Renaming this log to `MEMORY.md`, which would clash with Claude's own memory index |
 | 079 | Metric and model definitions live in dbt: descriptions, documentation blocks and an exposure. The block file is `models/marts/docs.md` because dbt did not read one at its project root | Definitions sit beside the models, and dbt can build a documentation site | A formal dbt semantic layer for now: the dashboard reads marts directly, so those definitions would not drive its numbers |
 | 080 | Keep the harness small: permission rules, a Ruff check after Python edits, a `/finish-step` skill run only by the user, and tests that compare documents with code | Add a piece only for a real need | For now: custom agents; extra rule files; a stop hook running the two-minute test suite (CI runs it); a hook that rewrites files |
+| 082 | Record maintenance work, such as this AI setup, in the roadmap without a new Step number (2026-11-29) | Numbered Steps are the product's release milestones | A new Step number |
+| 083 | Run `/finish-step` on the work branch before merging. If there is nothing to review, it asks which merge to compare with `main` as it was before (2026-11-29) | Document updates reach `main` in the same pull request as the work | Running it after merging as the normal flow, which needs a second pull request and can redeploy the app |
 
 ## Replaced and historical entries
 
