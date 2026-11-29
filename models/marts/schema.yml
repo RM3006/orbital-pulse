@@ -3,8 +3,13 @@ version: 2
 models:
   - name: mart_launch_attempt_daily
     description: |
-      Additive launch-level numerator and denominator counts by UTC day/provider/configuration/site.
-      Unknown provider is retained as a null group. Shares are calculated from summed counts.
+      Additive launch counts. One row per snapshot, UTC launch date, provider, configuration
+      and site. Unknown provider, configuration and site are kept as null groups, so group by
+      them instead of dropping them.
+
+      {{ doc("launch_success_share") }}
+
+      {{ doc("provider_attempt_share") }}
     data_tests:
       - unique_combination_of_columns:
           arguments:
@@ -14,13 +19,25 @@ models:
       - name: input_snapshot_id
         data_tests: [not_null, contains_only_requested_snapshot]
       - name: attempt_count
+        description: Distinct qualifying orbital attempts, including unresolved outcomes.
         data_tests: [not_null]
+      - name: success_count
+        description: Attempts with source status 3.
+      - name: failure_count
+        description: Attempts with source status 4.
+      - name: partial_failure_count
+        description: Attempts with source status 7. Never counted as success.
       - name: classified_outcome_count
+        description: Success plus failure plus partial failure. The success-share denominator.
         data_tests: [not_null]
+      - name: unresolved_count
+        description: Attempts with source status 6 or 9, whose outcome is not yet known.
   - name: mart_family_outcomes_daily
     description: |
-      Family-level distinct launch counts. Configuration membership may overlap, so family rows
-      are deliberately nonadditive across family_id.
+      Distinct launch counts per snapshot, UTC launch date and vehicle family. A configuration
+      can belong to several families, so rows must not be added across family_id.
+
+      {{ doc("launch_success_share") }}
     data_tests:
       - unique_combination_of_columns:
           arguments:
@@ -31,7 +48,10 @@ models:
       - name: attempt_count
         data_tests: [not_null]
   - name: mart_stage_flight
-    description: Stage-flight grain for reuse/landing exploration; never sum launch counts here.
+    description: |
+      One source stage-flight association of a qualifying orbital attempt; unflown
+      associations are excluded. One launch can have several rows, so never count or sum
+      launches here. source_turnaround keeps the source's text unparsed.
     data_tests:
       - unique_combination_of_columns:
           arguments:
@@ -40,7 +60,8 @@ models:
       - name: input_snapshot_id
         data_tests: [not_null, contains_only_requested_snapshot]
   - name: mart_upcoming_schedule
-    description: One row per supported launch schedule interval in the frozen 90-day horizon.
+    description: |
+      {{ doc("upcoming_manifest") }}
     columns:
       - name: input_snapshot_id
         data_tests: [not_null, contains_only_requested_snapshot]

@@ -1,339 +1,998 @@
-# Setup and operations
+# Operations guide
 
-The local LL2 worker and guarded local BigQuery refresh check are configured but currently disabled. The five-page Data Studio report remains private and has no scheduled refresh. Local commands operate on `LOCAL_DATA_DIR` (default `data`). Step 2 requires no cloud credentials. Live `run-plan` uses the same LL2 client, immutable raw response chain and quota ledger as earlier ingestion; planning, state inspection, export and rebuild are offline.
+How to install, run, check, publish, deploy and recover the project. Run commands in
+PowerShell from the repository root unless stated otherwise. Design is in
+[Architecture](../ARCHITECTURE.md); current status is in the [Roadmap](../ROADMAP.md).
 
-## Local setup and checks
+## How to read this guide
 
-Use the repository root with Python 3.12 and uv. Windows verification used Python 3.12.13 and uv 0.11.17. A first locked install requires registry access; use `--offline` only when dependencies are cached. Linux and Windows CI install the locked warehouse group and run the offline checks.
+**Was it tested?**
+
+| Label | Meaning |
+|---|---|
+| **Tested** | Ran successfully on 2026-11-28. Commands that write pipeline data used a temporary data folder |
+| **Not run** | Taken from the code or configuration; not run in that review |
+| **Unverified** | A website step; check the button names on screen |
+
+**What can it affect?** Commands with no effect label work locally without calling a service.
+
+| Label | Meaning |
+|---|---|
+| `DOWNLOADS` | Downloads packages or tools |
+| `LIVE API` | Calls Launch Library 2 and uses the shared allowance of 15 requests per hour |
+| `CLOUD READ` | Calls Google Cloud with your credentials; queries use the free allowance |
+| `CHANGES` | Changes cloud resources, GitHub, Windows or the public app. Check twice |
+| `DO NOT RUN` | Blocked until the stated condition is met |
+
+Commands that accept `--data-dir` use `./data`, or `LOCAL_DATA_DIR`, when it is omitted.
+Command-line help works for every command: add `--help`.
+
+## Contents
+
+1. [First-time setup](#first-time-setup)
+2. [Checks](#checks)
+3. [Offline demo](#offline-demo)
+4. [Run the dashboard locally](#run-the-dashboard-locally)
+5. [Collect data](#collect-data)
+6. [State, exports and snapshots](#state-exports-and-snapshots)
+7. [Local worker](#local-worker)
+8. [Warehouse and releases](#warehouse-and-releases)
+9. [dbt](#dbt)
+10. [Terraform](#terraform)
+11. [Hosted app](#hosted-app)
+12. [Cloud Run worker test](#cloud-run-worker-test)
+13. [Git and releases of code](#git-and-releases-of-code)
+14. [Data folder](#data-folder)
+15. [Troubleshooting and recovery](#troubleshooting-and-recovery)
+
+## First-time setup
+
+### Tools
+
+| Tool | Version | Needed for |
+|---|---|---|
+| Git | Any recent | Everything |
+| [uv](https://docs.astral.sh/uv/) | 0.11.17 is used by CI | Python 3.12 and packages |
+| [Terraform](https://developer.hashicorp.com/terraform/install) | 1.13.1 or later, below 2 | Infrastructure |
+| [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) | Any recent | Cloud work only |
+| [GitHub CLI](https://cli.github.com/) | Any recent | Optional, for pull requests and workflows |
+
+Windows is needed for the PowerShell scripts and scheduled tasks. The Python checks also
+run on Linux in CI.
+
+### Get the code
+
+**Not run.** `DOWNLOADS`
 
 ```powershell
-uv sync --locked --group warehouse
-uv run ruff check .
-uv run ruff format --check .
-uv run pyright
-uv run python -m pytest -m "not integration and not live" --basetemp .pytest-tmp
-uv run python -m launch_atlas doctor --offline
-uv run python -m launch_atlas --help
+git clone https://github.com/RM3006/orbital-pulse.git
+```
+
+```powershell
+Set-Location orbital-pulse
+```
+
+### Install packages
+
+**Tested** from the local package cache, skipping only `gunicorn`, which was not cached.
+`DOWNLOADS`
+
+```powershell
+uv sync --locked --group warehouse --group app --python 3.12
+```
+
+Expected: uv ends without errors and creates `.venv`.
+
+**Always include both groups.** `uv sync` removes anything not requested: a plain
+`uv sync --locked` would remove 135 packages here, including dbt, Dagster and Dash, so the
+type checks and tests would fail. After setup, use `uv run --no-sync` so commands do not
+change the environment.
+
+### Local settings file
+
+**Not run.** Create it only if it does not exist, then edit it. It is ignored by Git.
+
+```powershell
+if (-not (Test-Path .env.local)) { Copy-Item .env.example .env.local }
+```
+
+| Variable | Used by | Meaning |
+|---|---|---|
+| `LAUNCH_ATLAS_MODE` | CLI | Only `local` is accepted |
+| `LL2_BASE_URL` | CLI | Only the production LL2 2.3.0 address is accepted |
+| `LL2_USER_AGENT` | CLI | Identifies the application to LL2; at least 12 characters. Keep names and email addresses out of it; check this line in an older `.env.local` |
+| `LOCAL_DATA_DIR` | CLI | Data folder |
+| `GCP_PROJECT_ID`, `GCP_LOCATION` | Warehouse, worker task, scripts | Project identifier and BigQuery location; not secrets |
+| `BIGQUERY_FREE_TIER_SCOPE` | Scheduled publication, checkpoint test | Set `single-project-confirmed` only after confirming that no other project uses this BigQuery billing account |
+| `DBT_TARGET_DATASET` | Standalone dbt | Default dataset |
+| `ATLAS_PROJECT_ID`, `ATLAS_READER_SERVICE_ACCOUNT` | Dashboard | Optional overrides |
+
+Other variables read by the code: `ATLAS_AUTH_MODE` (`local` or `hosted`),
+`GOOGLE_APPLICATION_CREDENTIALS` and `CLOUDSDK_CONFIG` (credential location);
+`RUN_BIGQUERY_INTEGRATION` (opt-in cloud tests). The dbt project and profile read
+`DBT_SOURCE_DATASET`, `DBT_STAGING_DATASET`, `DBT_CORE_DATASET`, `DBT_MARTS_DATASET`,
+`DBT_TARGET_DATASET` and `DBT_MAXIMUM_BYTES_BILLED`; the warehouse runner sets them itself.
+`scripts/run_cloud_worker_once.py` also reads `DBT_SOURCE_DATASET` to find the dataset
+prefix. The Cloud Run container reads `CHECKPOINT_PROOF_ID`, `WORKER_MAX_REQUESTS` and
+`BIGQUERY_DATASET_PREFIX`.
+
+**The CLI and dashboard do not load `.env.local` by themselves.**
+
+### Load cloud settings into the current session
+
+Run this before cloud commands and Terraform. **Tested** with a dummy settings file.
+
+```powershell
+Get-Content .env.local | Where-Object { $_ -match '^(GCP_PROJECT_ID|GCP_LOCATION)=' } | ForEach-Object {
+    $name, $value = $_ -split '=', 2
+    Set-Item "Env:$name" $value.Trim().Trim('"')
+}
+$env:TF_VAR_project_id = $env:GCP_PROJECT_ID
+$env:TF_VAR_location = $env:GCP_LOCATION
+```
+
+### Google Cloud sign-in
+
+**Not run.** `CLOUD READ` Opens a browser sign-in and stores your Application Default
+Credentials (ADC) outside the repository, at
+`%APPDATA%\gcloud\application_default_credentials.json`.
+
+```powershell
+gcloud auth application-default login --scopes=https://www.googleapis.com/auth/cloud-platform --project=$env:GCP_PROJECT_ID --billing-project=$env:GCP_PROJECT_ID
+```
+
+Leave `GOOGLE_APPLICATION_CREDENTIALS` unset so libraries find this login. The scope allows
+many request types; what you can actually do depends on your account's permissions. Never
+copy credentials into the repository, `.env.local`, logs or chat.
+
+A narrower, BigQuery-only sign-in helper exists but is not used. It needs your own desktop
+OAuth client file and refuses to replace an existing login. **Not run.**
+
+```powershell
+uv run --no-sync python -m launch_atlas.warehouse.local_adc --client-secrets '<path-to-client-file.json>' --project-id $env:GCP_PROJECT_ID
+```
+
+## Checks
+
+Run these before committing. CI runs the first six on Windows and Linux.
+
+| Check | Expected |
+|---|---|
+| Ruff lint | `All checks passed!` |
+| Ruff format | All files already formatted |
+| Pyright | `0 errors` |
+| Offline tests | All pass; cloud and live tests are excluded. About two minutes |
+| Offline doctor | JSON with `"network_used": false` |
+| Wheel build | `Successfully built` |
+
+**Tested.**
+
+```powershell
+uv run --no-sync ruff check .
+```
+
+```powershell
+uv run --no-sync ruff format --check .
+```
+
+```powershell
+uv run --no-sync pyright
+```
+
+```powershell
+uv run --no-sync python -m pytest -m "not integration and not live" --basetemp .pytest-tmp
+```
+
+```powershell
+uv run --no-sync python -m launch_atlas doctor --offline
+```
+
+```powershell
 uv build --wheel
 ```
 
-These commands work in PowerShell and standard Linux shells. `.pytest-tmp` is reserved for test temporary files; keep project data elsewhere. Tests import the installed package, and default tests block external socket connections. Marked Dagster tests allow local loopback for Windows asyncio. The wheel exposes `launch_atlas` and the `launch-atlas` executable.
+To apply automatic fixes, **not run**: `uv run --no-sync ruff check --fix .`, then
+`uv run --no-sync ruff format .`.
 
-## Automatic local LL2 acquisition
+The tests block network connections. They include `dbt parse` and checks that this guide
+covers every CLI command and script. The installed package also provides the `launch-atlas`
+command, equivalent to `python -m launch_atlas`.
 
-Install or inspect the current-user Windows task from the checkout. When `.env.local` contains both `GCP_PROJECT_ID` and `GCP_LOCATION`, installation passes those non-secret identifiers and enables exact-response archival to the existing BigQuery table using the user's local ADC:
+Terraform checks, **tested**; they use a mocked provider and change nothing in the cloud:
+
+```powershell
+terraform -chdir=infra/terraform fmt -check -recursive
+```
+
+```powershell
+terraform -chdir=infra/terraform validate
+```
+
+```powershell
+terraform -chdir=infra/terraform test
+```
+
+### Cloud integration tests
+
+**Not run.** `CLOUD READ` `CHANGES` They use expiring BigQuery scratch tables and the free
+allowance. Load the cloud settings first. The checkpoint test also needs
+`BIGQUERY_FREE_TIER_SCOPE`; set it only if the statement above is true.
+
+```powershell
+$env:RUN_BIGQUERY_INTEGRATION = '1'
+uv run --no-sync python -m pytest tests/test_bigquery_releases.py tests/test_reporting_pipeline.py -m integration --basetemp .pytest-tmp
+```
+
+```powershell
+$env:BIGQUERY_FREE_TIER_SCOPE = 'single-project-confirmed'
+uv run --no-sync python -m pytest tests/test_worker_checkpoint.py -m integration -s --basetemp data/pc
+```
+
+```powershell
+Remove-Item Env:RUN_BIGQUERY_INTEGRATION, Env:BIGQUERY_FREE_TIER_SCOPE -ErrorAction SilentlyContinue
+```
+
+The checkpoint test deliberately leaves one simulated claim locked until it deletes its
+tables.
+
+## Offline demo
+
+**Tested.** No network or cloud account. It rebuilds three launches from 1957.
+
+```powershell
+uv run --no-sync python -m launch_atlas import-raw --input tests/fixtures/ll2_history_1957.json --observed-at 2026-11-01T17:04:49.556708+00:00 --orbital-only --run-id demo-1957
+```
+
+```powershell
+uv run --no-sync python -m launch_atlas replay --run-id demo-1957
+```
+
+Expected: `"records_fetched": 3`, then a quality report with `"passed": true`. Output is in
+`data/raw/ll2/demo-1957/` and `data/normalized/demo-1957/`. An existing run ID is refused;
+run `replay` only. `--orbital-only` records that the page came from an orbital query.
+
+## Run the dashboard locally
+
+**Needs:** installed packages, the Google sign-in above, and permission to impersonate the
+`sla-app-reader` identity. See [Terraform](#terraform) for the identity.
+
+Startup and the health check were **tested**; loading data was **not run**. `CLOUD READ`
+Opening the page runs one query of up to 250 MB per new release.
+
+```powershell
+uv run --no-sync python -m launch_atlas.app
+```
+
+Open <http://127.0.0.1:8050>. For another port, add `--port 8051`. Stop with Ctrl+C.
+
+Expected: a connecting message, then five pages. **Reload latest release** checks for a new
+release. It never refreshes source data or the warehouse. Check the process only:
+
+```powershell
+curl.exe -s http://127.0.0.1:8050/healthz
+```
+
+Expected: `ok`.
+
+### Browser acceptance check
+
+**Not run.** `DOWNLOADS` `CLOUD READ` Keep the app running, then in another terminal:
+
+```powershell
+uv run --no-sync playwright install chromium
+```
+
+```powershell
+uv run --no-sync python scripts/verify_atlas_app.py --url http://127.0.0.1:8050 --output data/app-review
+```
+
+It checks all five pages at several widths and their controls, and saves screenshots and
+`acceptance.json` to the output folder. It only accepts a local address.
+
+## Collect data
+
+**Before any live command:** allow for the shared limit of 15 requests per hour, including
+retries. Never use a second data folder to get around it. Pause the [local
+worker](#local-worker) if it is enabled.
+
+Exit codes: `0` complete; `2` stopped safely and incomplete, so resume later; `1` failed.
+
+### Small test requests
+
+**Not run.** `LIVE API`
+
+```powershell
+uv run --no-sync python -m launch_atlas smoke --source ll2 --window recent --max-requests 2
+```
+
+`--window` accepts `recent`, `history` (1957) or `upcoming`. The default page size is 5.
+Continue an unfinished run with `--resume --run-id <id>`.
+
+```powershell
+uv run --no-sync python -m launch_atlas backfill --start-year 1957 --end-year 1957 --page-size 100 --max-requests 2 --run-id history-example
+```
+
+```powershell
+uv run --no-sync python -m launch_atlas backfill --resume --run-id history-example --max-requests 2
+```
+
+A resumed run keeps its saved query and page size.
+
+### Planned collection
+
+Plans save their windows before any request. Use a new plan ID for each new plan.
+
+**Tested** (planning is offline):
+
+```powershell
+uv run --no-sync python -m launch_atlas plan-backfill --plan-id history-1957-2026 --start-year 1957 --end-year 2026
+```
+
+```powershell
+uv run --no-sync python -m launch_atlas plan-refresh --plan-id '<new-refresh-id>'
+```
+
+**Not run.** `LIVE API` Run or resume a plan until the output shows `"complete": true`:
+
+```powershell
+uv run --no-sync python -m launch_atlas run-plan --plan-id '<plan-id>' --max-requests 8
+```
+
+Add `--archive-raw-to-bigquery` to also store each response in BigQuery (`CHANGES`; needs the
+cloud settings).
+
+When two history passes disagree, add another pass. **Tested** only for the refusal
+`No completed unreconciled windows are available`; creating a pass was not run.
+
+```powershell
+uv run --no-sync python -m launch_atlas plan-reconcile --parent-plan-id '<plan-id>' --plan-id '<new-reconcile-id>'
+```
+
+Then run the new plan with `run-plan`.
+
+## State, exports and snapshots
+
+All are offline and **tested**.
+
+| Task | Result |
+|---|---|
+| Show state | Revision, plans, row counts and conflicts |
+| Merge one run | Applies a complete, valid raw run to state, once |
+| Export | A checked Parquet folder; `exports/active.json` moves only if it passes |
+| Snapshot | A verified input snapshot ID for the warehouse |
+| Prepare a load | A local load plan; no cloud call |
+| Rebuild | State and export rebuilt from raw runs into an empty folder |
+
+```powershell
+uv run --no-sync python -m launch_atlas state-status
+```
+
+```powershell
+uv run --no-sync python -m launch_atlas state-merge --run-id '<run-id>'
+```
+
+```powershell
+uv run --no-sync python -m launch_atlas state-export
+```
+
+```powershell
+uv run --no-sync python -m launch_atlas input-snapshot
+```
+
+```powershell
+uv run --no-sync python -m launch_atlas warehouse-prepare --snapshot-id '<snapshot-id>'
+```
+
+```powershell
+uv run --no-sync python -m launch_atlas rebuild-state --output-dir data/rebuild-check
+```
+
+`rebuild-state` uses complete live runs only and refuses a non-empty folder. To include an
+offline import, add `--include-run-id <id>` once per run.
+
+## Local worker
+
+The worker first finishes a saved backfill plan, then refreshes weekly. Before its first
+weekly wait, it replays all raw data and compares the result. It only collects data; it
+never builds or publishes the warehouse.
+
+### Worker commands
+
+The four offline commands are **tested**.
+
+```powershell
+uv run --no-sync python -m launch_atlas worker-init --history-plan-id '<backfill-plan-id>'
+```
+
+```powershell
+uv run --no-sync python -m launch_atlas worker-status
+```
+
+```powershell
+uv run --no-sync python -m launch_atlas worker-stop
+```
+
+```powershell
+uv run --no-sync python -m launch_atlas worker-resume --reason 'Describe what you checked and fixed'
+```
+
+`worker-stop` takes effect after the current batch. `worker-resume` needs a reason of at
+least 10 characters; it clears the failure stop and keeps quota records.
+
+**Not run.** `LIVE API` One tick does at most 8 requests, and only when work is due:
+
+```powershell
+uv run --no-sync python -m launch_atlas worker-tick
+```
+
+Add `--archive-raw-to-bigquery` to store each response in BigQuery (`CHANGES`).
+
+### Windows task for the worker
+
+The task runs `worker-tick` every five minutes and at sign-in, as your signed-in user, while
+the PC is awake. If `.env.local` has both cloud settings, it also archives raw responses.
+
+`worker.ps1 -Action Status` was **run and refused**, because the registered task points to an
+old folder. See
+[Fix the old Windows task registrations](#fix-the-old-windows-task-registrations). The other
+actions are **not run**.
+
+| Action | Effect |
+|---|---|
+| Status | Shows worker and task status |
+| Install | `CHANGES` `LIVE API` Registers the task **and starts it at once**; overdue work calls the API immediately |
+| Stop | `CHANGES` Requests a stop and disables the task |
+| Resume | `CHANGES` Resumes with a reason and starts the task |
+| Uninstall | `CHANGES` Stops and removes the task; data is kept |
+
+```powershell
+.\scripts\worker.ps1 -Action Status
+```
 
 ```powershell
 .\scripts\worker.ps1 -Action Install -HistoryPlanId p2-history-1957-2026
-.\scripts\worker.ps1 -Action Status
+```
+
+```powershell
 .\scripts\worker.ps1 -Action Stop
-.\scripts\worker.ps1 -Action Resume -Reason "Investigated the failure and verified the cause is resolved"
+```
+
+```powershell
+.\scripts\worker.ps1 -Action Resume -Reason 'Describe what you checked and fixed'
+```
+
+```powershell
 .\scripts\worker.ps1 -Action Uninstall
 ```
 
-The `OrbitalPulse-LL2` task launches the existing venv’s `pythonw.exe` without a console window. When enabled, it checks every five minutes and at user logon, but performs network work only when due. It uses an interactive, limited user token, stores no password and needs this PC awake with the user logged in. Missed work resumes after the next available trigger; it does not wake the computer. This is a local acquisition scheduler, not a GitHub-hosted or cloud scheduler. Both local Task Scheduler registrations were disabled on 2026-11-14 at the user’s request; no local worker process was running after the manual test.
+### Fix the old Windows task registrations
 
-Each tick runs at most eight requests through the existing `run_plan` dependency chain; the shared `data/quota.json` still limits all callers to 15 reservations per rolling hour, including retries. Quota and `Retry-After` waits survive restarts. Three consecutive transport/HTTP/page-envelope failures across invocations latch a persistent circuit; a valid page resets the streak. Schema failures, conflicts, differing historical passes and replay/checksum failures also block the worker for investigation. Inspect `data/worker/state.json`, its last batch and the referenced raw manifests before resuming. Resume records a reason and clears the failure circuit, preserving quota reservations and server waits. Stop is honored at the end of the current bounded invocation; uninstall removes only this checkout's task and preserves data.
-
-The worker resumes the bound frozen history plan, then immediately creates a catch-up refresh. It verifies a full raw rebuild against all 11 active Parquet file hashes/row counts and semantic state counts before switching to weekly operation. Empty source runs are verified by the input snapshot; rebuild does not count those as semantic acquisitions. Subsequent refreshes run seven days after the prior successful refresh tick, resuming the same frozen plan after interruption. Recent 30-day launches, the upcoming 90-day horizon and updates since the last accepted correction watermark (with 48-hour overlap) are merged and validated; they do not rescan every historical year. A verified input snapshot is saved for the existing warehouse chain. With `--archive-raw-to-bigquery`, each HTTP response is archived before parsing; this only writes the separate raw-response table. The worker does not load normalized source tables, run dbt, query the warehouse or activate a reporting release.
-
-Worker state, heartbeat, batch results, audit output and snapshot handoff remain under ignored `data/worker/`. The independent kernel lock prevents overlapping scheduled ticks and manual `run-plan` CLI commands, and releases when a process dies. A leftover `.writer.lock` is recovered only if its PID is verifiably dead; a live or inaccessible PID is left alone. Pause the worker before manual state repairs. Direct CLI controls are `worker-init`, `worker-tick`, `worker-status`, `worker-stop` and `worker-resume`; status is offline. Deleting the worker state or using another data root is not a quota-reset mechanism.
-
-The raw archive is `space_launch_atlas_source.ll2_raw_response_pages`. The initial load contains 304 historical live response rows and was reconciled against local body checksums. Two Cloud Run tests added 11 rows; the 2026-11-14 local refresh added seven, bringing the table to 322. The seven new BYTES bodies were read back and matched local SHA-256. For a manual replay, use `uv run --locked --group warehouse --env-file .env.local python -m launch_atlas warehouse-raw-archive --all-runs --data-dir data`. The write path requires the table to exist and uses deterministic BigQuery load-job IDs; repeated uploads are idempotent. Keep local raw files and SQLite state. The current BigQuery table does not yet provide a worker-state restore path.
-
-To repeat the hosted checkpoint proof, first confirm the BigQuery scratch region, free-tier scope and available usage headroom. The opt-in test uses recorded LL2 fixtures, capped DML, and two expiring scratch tables that it deletes on exit:
+Both project tasks were registered for an earlier folder. The scripts refuse to control a
+task that belongs to another folder. First see where each task points; **tested** with an
+equivalent read:
 
 ```powershell
-$env:RUN_BIGQUERY_INTEGRATION = "1"
-uv run --locked --group warehouse --env-file .env.local python -m pytest -m integration -s tests/test_worker_checkpoint.py --basetemp data/pc
+Get-ScheduledTask -TaskName 'OrbitalPulse-*' | ForEach-Object { "$($_.TaskName): $($_.State), $($_.Actions[0].WorkingDirectory)" }
 ```
 
-The test deliberately leaves a simulated interrupted claim locked until the scratch tables are deleted. A committed checkpoint can be resumed in a new directory; a missing commit must be investigated before a replacement may contact LL2. The installed worker still uses its local data directory.
-
-## Step 3 warehouse workflow
-
-The optional `warehouse` group supplies BigQuery, dbt and Dagster. Cloud loads send prepared Parquet directly from local disk for the 11 typed source relations; the separate raw JSON archive is already in BigQuery. Raw archival does not normalize records or replace the Parquet load. Production release `sla-release-v1-46fb47e6c45d91744562b749` is active from the revision-220 data frozen on 2026-11-14. The original candidate passed 108 dbt tests and 15 reporting-relation checks; the 2026-11-15 publishing run re-pinned the same Parquet file hashes and dbt model sources and activated that data. The snapshot ID changed because repository-commit and generated-export metadata changed. The private report remains bound to stable production views, but its cache was not manually refreshed after activation. The old revision-95 scratch preview expires on 2026-11-16 and is not used by the report.
-
-The integrated command runs the same dependency chain locally and in tests:
+**Not run.** `CHANGES` Only if the folder is the old one, remove the registrations. Project
+data is not touched.
 
 ```powershell
-uv sync --locked --group warehouse
-uv run --locked --group warehouse --env-file .env.local python -m launch_atlas warehouse-run --data-dir data
+Unregister-ScheduledTask -TaskName 'OrbitalPulse-LL2' -Confirm:$false
 ```
 
-This is an explicit cloud-write command: validated export → immutable snapshot → checksummed local-file loads → isolated dbt build/tests → reporting content validation. It creates invocation-specific model aliases in the seven-day scratch dataset and saves profiles, dbt logs/artifacts, candidate evidence and result/failure summaries under `data/warehouse/runs/<run-id>/`. Profiles contain environment expressions, not credential JSON. The runner caps BigQuery/Python/dbt queries at 100,000,000 bytes each and runs dbt with one thread. Its cap is per job, not a project/monthly spending guarantee. The daily local scheduler applies a project usage reserve check and requires the account-scope confirmation before a release; the user confirmed on 2026-11-11 that no other project uses this billing account. Data Studio queries are not capped by this runner.
+```powershell
+Unregister-ScheduledTask -TaskName 'OrbitalPulse-Warehouse' -Confirm:$false
+```
 
-### Guarded local warehouse schedule
+Reinstall only if you want scheduling again: the worker first, then the warehouse check.
+Read the warning on **Install** above.
 
-`OrbitalPulse-Warehouse` was configured to run as the current interactive Windows user at 15:00 local time. Its readiness checks include worker status, accepted snapshot fingerprints, project query usage, storage and the free-tier scope setting. Both local Windows task registrations were disabled on 2026-11-14 at the user’s request, so the daily check is not currently scheduled.
+## Warehouse and releases
 
-**Budget scope:** Google's 1 TiB query and 10 GiB storage free allowances are per billing account, while this guard reads jobs and current table sizes for the configured project only. The user confirmed no other project uses this billing account, so this project is the current usage scope. If that changes, do not rely on the project-only check; an account-wide usage source is needed before unattended publishing. The storage threshold is a current table-size snapshot, not an account-level monthly-average calculation.
+**Needs:** both package groups, cloud settings, Google sign-in, applied Terraform resources
+and room under the free allowances (1 TiB of queries and 10 GiB of storage per month for
+the billing account). Stop the worker first so local data cannot change during the run:
+
+```powershell
+uv run --no-sync python -m launch_atlas worker-stop
+```
+
+Everything below that touches BigQuery is **not run** in this review.
+
+### Target options
+
+Leave these at their defaults for production.
+
+| Option | Commands | Default and use |
+|---|---|---|
+| `--project-id`, `--location` | Warehouse commands, `run-plan` and `worker-tick` archiving | From `GCP_PROJECT_ID` and `GCP_LOCATION`. `warehouse-load` requires both; `warehouse-prepare` uses placeholders |
+| `--dataset-prefix` | `warehouse-prepare`, `warehouse-load`, `warehouse-run`, `warehouse-rollback`, `warehouse-raw-archive`, `run-plan`, `worker-tick` | `space_launch_atlas`: the start of every dataset name |
+| `--reporting-dataset` | `warehouse-run`, `warehouse-rollback` | `<prefix>_reporting` |
+| `--reporting-prefix` | `warehouse-run`, `warehouse-rollback` | Empty: added to reporting table names |
+
+`--preview` cannot be combined with `--reporting-dataset`, `--reporting-prefix` or
+`--refresh-plan-id`.
+
+### Build and check a candidate
+
+`CLOUD READ` `CHANGES` Loads source tables and builds in the scratch dataset. It does not
+change the published release.
+
+```powershell
+uv run --no-sync python -m launch_atlas warehouse-run --data-dir data
+```
+
+Expected: `"status": "candidate_built"`, `"candidate_validation_passed": true` and the
+reporting row counts. To collect first, add
+`--refresh-plan-id <id> --max-requests <1-8>` (`LIVE API`); an incomplete refresh stops the
+run.
+
+Results are in `data/warehouse/runs/<run-id>/`: check `result.json`,
+`candidate-evidence.json`, the recorded query bytes and, on failure, `failure.json` and
+`logs/dbt.log`. Candidate and publication runs each use query allowance.
+
+### Find the current release
+
+**Tested.** Reads the newest local production record; it does not query BigQuery. The live
+dashboard also shows its release.
+
+```powershell
+Get-ChildItem data\warehouse\runs\*\release-manifest.json | Sort-Object LastWriteTime | ForEach-Object { Get-Content $_ -Raw | ConvertFrom-Json } | Where-Object { -not $_.preview } | Select-Object -Last 1 -ExpandProperty release_id
+```
+
+### Publish
+
+`CHANGES` **This changes what the public dashboard shows.** Publishing validates again, so
+one run is enough once the query allowance is checked.
+
+```powershell
+uv run --no-sync python -m launch_atlas warehouse-run --data-dir data --publish --expected-active '<current-release-id>'
+```
+
+Expected: `"status": "published"`, or `already_active`. If the active release changed, the
+run is rejected. Only a new, empty release namespace uses `--expected-active none`; the
+existing production namespace does not.
+
+If a row count moved more than the allowed 10% or five rows, publication stops. Investigate
+the change; do not just raise the limit. Never edit the pointer or retained rows by hand.
+
+### Roll back
+
+`CHANGES` Selects an earlier retained release after re-checking it; nothing is rebuilt.
+
+```powershell
+uv run --no-sync python -m launch_atlas warehouse-rollback --release-id '<earlier-release-id>' --expected-active '<current-release-id>'
+```
+
+Afterwards, press **Reload latest release** in the dashboard.
+
+### Preview of incomplete history
+
+`CHANGES` Only for a snapshot whose history is **incomplete**; a complete one is refused.
+Tables go to the expiring scratch dataset.
+
+```powershell
+uv run --no-sync python -m launch_atlas warehouse-run --data-dir data --publish --preview --expected-active none
+```
+
+### Load source tables only
+
+`CHANGES` Loads a prepared snapshot without building or publishing.
+
+```powershell
+uv run --no-sync python -m launch_atlas warehouse-load --snapshot-id '<snapshot-id>' --project-id $env:GCP_PROJECT_ID --location $env:GCP_LOCATION
+```
+
+### Archive raw responses
+
+`CHANGES` Uploads local live responses to the raw-response table. Repeating it is safe. The
+table must already exist.
+
+```powershell
+uv run --no-sync python -m launch_atlas warehouse-raw-archive --all-runs --data-dir data
+```
+
+Use `--run-id <id>` instead of `--all-runs` for selected runs; repeat it as needed.
+
+### Guarded daily warehouse check
+
+The check publishes only when the worker is waiting for its weekly run, the input changed,
+the scope is confirmed and the monthly allowances keep 20 GiB of query and 1 GiB of storage
+in reserve. It writes a log in `data/warehouse/schedule/`.
+
+`warehouse-weekly.ps1 -Action Status` was **run and refused** because of the old
+registration described above. The other actions are **not run**.
+
+| Action | Effect |
+|---|---|
+| Status | Shows the task |
+| DryRun | Runs local checks and may write a snapshot and a log; no BigQuery call |
+| Run | `CHANGES` Runs the check now and **can publish** |
+| Install | `CHANGES` Registers the daily 15:00 task. The worker task must exist and be enabled |
 
 ```powershell
 .\scripts\warehouse-weekly.ps1 -Action Status
+```
+
+```powershell
 .\scripts\warehouse-weekly.ps1 -Action DryRun
+```
+
+```powershell
 .\scripts\warehouse-weekly.ps1 -Action Run
+```
+
+```powershell
 .\scripts\warehouse-weekly.ps1 -Action Install
 ```
 
-`Install` does not run the task immediately. `Run` executes the same guard now; daily runs use the project venv's `pythonw.exe`. The task uses no stored password and requires the PC to be awake and the user signed in. Logs are under ignored `data/warehouse/schedule/`. It creates no GCP scheduler or compute resource. A successful release's actual job bytes and the project preflight are written to the local log. The report owner can trigger a report data refresh with **View → Refresh data**; the report currently has no recurring refresh schedule. Its BigQuery queries contribute to project usage and are outside the scheduler's per-job cap.
-
-The candidate gate compares each of the 15 reporting relation row counts to the active retained release. A difference over 10% of the previous count or five rows, whichever is larger, is written to `candidate-evidence.json` and blocks publication. The first release has no active baseline, so it relies on the nonempty, schema, source-scope and dbt checks. A candidate-only run reports drift for review. A publishing run fails before retention or pointer activation when drift exceeds the tolerance.
-
-Without `--publish`, no production reporting rows or pointer are created. The result reports `candidate_built`, row counts and actual release eligibility. To include live acquisition, explicitly supply `--refresh-plan-id <saved-refresh-plan>` and `--max-requests <1-8>`; an incomplete refresh stops the downstream chain. The shared LL2 ledger and raw/checkpoint rules still apply. No ingestion is performed when the flag is omitted.
-
-For a new production namespace, after required history is complete and a candidate passes every check, first activation uses:
+The PowerShell script calls `scripts/warehouse_weekly.py`; only its `--help` was tested.
+Run directly, without options it behaves like **Run** and **can publish**. With
+`--dry-run` it behaves like **DryRun**:
 
 ```powershell
-uv run --locked --group warehouse --env-file .env.local python -m launch_atlas warehouse-run --data-dir data --publish --expected-active none
+uv run --no-sync python scripts/warehouse_weekly.py --dry-run
 ```
 
-This first full-history production activation has already run. The current release is `sla-release-v1-46fb47e6c45d91744562b749`; do not repeat the `none` command against the existing namespace. For later activation, pass the actual previous release ID as `--expected-active`. The gate runs before retention. Each release retains nine marts and six dimension/bridge relations with `release_id`; stable views use one active pointer. Schema, row counts, snapshot scope, SHA-256 row-multiset digests and manifest identities are checked before activation. Candidate builds cannot overwrite retained rows. A stale writer or failed candidate preserves the current pointer. This is internal warehouse activation; Data Studio/site publication remains separate.
+## dbt
 
-Rollback verifies the previously retained rows without rebuilding them:
+The supported way to build models is `warehouse-run`, which pins the input snapshot. A bare
+`dbt build` is refused without a valid `input_snapshot_id`.
+
+### Profile
+
+Create a private profile once, without replacing an existing one. **Not run** with this
+path.
 
 ```powershell
-uv run --locked --group warehouse --env-file .env.local python -m launch_atlas warehouse-rollback --release-id <retained-release-id> --expected-active <current-release-id>
+if (-not (Test-Path data\dbt\profiles\profiles.yml)) { New-Item -ItemType Directory -Force data\dbt\profiles | Out-Null; Copy-Item models\profiles.yml.example data\dbt\profiles\profiles.yml }
 ```
 
-For recovery, inspect the run's `failure.json` and dbt logs, then fix the cause and run a new candidate. Deterministic source load jobs can be reused; new candidate aliases prevent concurrent model collisions. Do not manually move the active pointer or overwrite retained rows. Incompatible reporting schema changes require a reviewed storage/view migration; the current implementation fails closed rather than silently altering old releases.
+### Parse and browse the documentation
 
-### Internal preview procedure (historical)
-
-This procedure created the separate revision-95 preview while history was incomplete. Its scratch tables expire on 2026-11-16. For a future bounded preview, first check project query and storage headroom and confirm the scratch dataset has its seven-day table expiry. Run:
+**Tested** with a temporary profile folder and no credentials. Run `parse` first.
 
 ```powershell
-uv run --locked --group warehouse --env-file .env.local python -m launch_atlas warehouse-run --data-dir data --publish --preview --expected-active none
+uv run --no-sync dbt parse --project-dir models --profiles-dir data/dbt/profiles
 ```
-
-This command holds the worker lock while it verifies and pins accepted local inputs. If the lock is busy, wait for the bounded worker tick to finish. The source loads, dbt models, retained tables, views and active pointer all live in scratch. The 15 `preview_` reporting views expose `reporting_preview=true` and the coverage mart shows incomplete history. Review the pinned snapshot, load receipt, test results and release manifest in the run artifacts. The production activation command still requires a complete history snapshot.
-
-## Step 4 weekly warehouse operation
-
-The local worker owns LL2 acquisition and writes accepted state, raw evidence, quota ledger and Parquet exports under `data/`. The initial history backfill and raw replay audit are complete. The 2026-11-11 scheduled worker catch-up reached revision 217 with 7,683 launches, 7,718 observation events, 15,861 sightings and zero conflicts. A separate manual refresh on 2026-11-14 made seven HTTP 200 calls across recent, upcoming and correction windows; all windows committed with zero conflicts, advancing accepted SQLite state to revision 220 (7,686 launches, 7,739 observation events, 16,151 sightings). On 2026-11-15, the worker checkpoint was reconciled to that accepted state and the verified revision-220 export and snapshot. It remains `waiting_weekly`, with its next action set to 2026-11-21 11:15 UTC, seven days after the manual refresh completed. Both local Task Scheduler jobs are disabled. The local Python worker does not run dbt or refresh Data Studio.
-
-The `OrbitalPulse-Warehouse` task was configured to check daily at 15:00 local time, but was disabled with the LL2 task on 2026-11-14. Before disabling, its script checked project monthly query usage and table size against 20 GiB and 1 GiB reserves after confirming the account-scope setting. On 2026-11-14 a read-only preflight observed 31,729,909,760 billed query bytes and 608,837,658 stored bytes before the candidate run; the user had confirmed no other project uses this billing account.
-
-### Manual end-to-end pipeline test (2026-11-14)
-
-The manual plan `manual-e2e-20261114` made seven LL2 requests (all HTTP 200), archived each exact response to BigQuery before parsing and completed all three windows. The subsequent candidate-only `warehouse-run` loaded the 11 typed Parquet source relations, built dbt models in scratch, passed 108 dbt tests and validated all 15 reporting relations. The dbt run results record 1,468,006,400 billed bytes across 139 jobs. The warehouse result records another 335,544,320 billed bytes across 32 validation queries. Together those artifacts record 1,803,550,720 billed bytes. A separate read-only audit retrieved the seven `BYTES` bodies and matched their SHA-256 hashes at 439,353,344 billed bytes under a one-off 500 MB cap. The current production release was read back unchanged; no `--publish` flag was used. Artifacts are in `data/warehouse/runs/4710266eddbc46ae96fcf3b647ad214d/` and the local raw manifests under `data/raw/ll2/manual-e2e-20261114-*/`.
-
-The first warehouse attempt used `.venv` directly and stopped because the BigQuery adapter was missing from that invocation. `uv sync --offline --locked --group warehouse --inexact` synchronized the locked optional dependencies from cache; retrying with `uv run --offline --no-sync --locked --group warehouse --env-file .env.local` completed successfully. No repository code was changed for this run.
-
-### Production activation of the 2026-11-14 data (2026-11-15)
-
-The preflight read 43,714,084,864 project query bytes and 621,539,502 stored bytes with the single-project free-tier scope confirmed. The publishing run re-used the same revision-220 Parquet source files and unchanged dbt model files as the candidate-only run, with the frozen analysis time still 2026-11-14T11:12:19.119125Z. A new content-addressed snapshot ID, `sla-input-v1-1b061c90a13d0a376e51f50226828cdfb2112e1e584c8fc1388eac13b3c60f9c`, was created because the repository commit and generated-export metadata had changed since the original candidate snapshot `sla-input-v1-4d3caff1394ef1846b482c769c4cd60ebc32bd6756a8281e22eb64980a6ebba4`. All 108 dbt tests and 15 reporting-relation checks passed. The run activated `sla-release-v1-46fb47e6c45d91744562b749`, replacing `sla-release-v1-d4f4ae640e0934f11d7ad4c4`; the active pointer and snapshot were read back. Run artifacts are in `data/warehouse/runs/157275cce96f45e1ac681c2bb733376b/`. Billing recorded 1,468,006,400 bytes across 139 dbt jobs and 683,671,552 bytes across 94 warehouse queries, totaling 2,151,677,952 bytes. The private Looker Studio report remains bound to stable production views but was not manually refreshed after activation; it has no recurring refresh schedule.
-
-### One-off Cloud Run worker validation (2026-11-11)
-
-Terraform deployed `sla-ll2-worker` with one task, 1 vCPU, 4 GiB, a 600-second timeout and zero retries. The job has no schedule. Its first execution (`sla-ll2-worker-c5qsb`, 18:00:32–18:04:20 UTC) issued four LL2 requests: three HTTP 200 and one HTTP 502 with `Retry-After: 60`. Those four bodies were archived directly to BigQuery and their hashes matched. That worker checkpoint paused in `waiting_quota` and did not finish the refresh.
-
-Later, the user requested one LL2 request. The second Cloud Run execution (`sla-ll2-worker-9hz4h`) was launched with `WORKER_MAX_REQUESTS=1`, but a hard-coded override in `tick_worker` reset the cap to eight. It actually made seven LL2 requests, all HTTP 200. A read-only BigQuery query found seven new unique response IDs and matched SHA-256 for all seven bodies; the query processed 10 MiB. The isolated cloud copy reached `waiting_weekly`, revision 220. It did not change local SQLite or the local worker state. The launcher detected `requests_this_invocation=7` instead of the requested 1 and exited with an error; its temporary checkpoint is left to its two-hour table expiry.
-
-I corrected the local code so `tick_worker` takes an explicit per-tick request limit, and added an offline regression test. That fix is not yet in the deployed image. Do not trigger the current Cloud Run image again: it still ignores the one-request override. The seven exact request timestamps from the second run are now recorded in `data/quota.json`; at the time of reconciliation, seven requests remained in the rolling hour. The earlier four requests were already outside that window.
-
-The two 2026-11-11 Cloud Run executions prove direct raw-response archival, not a durable hosted worker or scheduled service. At that time the remaining free-tier headroom and EU outbound LL2 transfer pricing were not verified, so zero cost was not established for those executions. The 2026-11-14 read-only project preflight subsequently confirmed query/storage usage within the user’s stated monthly BigQuery allowances; it does not resolve Cloud Run egress pricing or future billing continuity. There is no Cloud Scheduler or persistent cloud checkpoint bucket.
-
-For each manual run, pause local acquisition for the duration of the warehouse snapshot/build so SQLite and Parquet cannot change during pinning:
 
 ```powershell
-.\scripts\worker.ps1 -Action Stop
-.\scripts\worker.ps1 -Action Status
-uv run --locked --group warehouse --env-file .env.local python -m launch_atlas warehouse-run --data-dir data
+uv run --no-sync dbt docs generate --no-compile --empty-catalog --project-dir models --profiles-dir data/dbt/profiles
 ```
-
-Confirm the worker status is stopped before starting the warehouse command. In the resulting `data/warehouse/runs/<run-id>/`, inspect `result.json`, `candidate-evidence.json` and the recorded query job bytes. Confirm the pinned snapshot is complete, dbt tests passed, all 15 relation counts are present and candidate validation passed. If any check fails, inspect `failure.json` and `logs/dbt.log`; the current active release remains selected.
-
-Candidate-only preview and later activation are two separate warehouse runs, so include both in the monthly query budget. The first full-history production release has already been activated. For a later release, first confirm free-tier headroom and use the previous active release ID:
 
 ```powershell
-uv run --locked --group warehouse --env-file .env.local python -m launch_atlas warehouse-run --data-dir data --publish --expected-active sla-release-v1-46fb47e6c45d91744562b749
+uv run --no-sync dbt docs serve --project-dir models --profiles-dir data/dbt/profiles --port 8080
 ```
 
-For a later weekly release, use the active release ID from the latest successful result as `--expected-active <release-id>`. A routine production refresh can use one publishing invocation after the monthly-headroom check because the command itself runs candidate validation before activation. Record its run directory and billed bytes. Resume acquisition after the warehouse run only when weekly local source updates should restart:
+Open <http://127.0.0.1:8080> and stop with Ctrl+C. You see descriptions, lineage and the
+dashboard exposure. With an empty catalog, warehouse column types and statistics are
+missing. Publishing this site online is not set up.
+
+Write model and column descriptions in the YAML files under `models/`, and longer metric
+definitions in `models/marts/docs.md`. dbt does not read a documentation block file placed
+directly in `models/`.
+
+### Check the BigQuery connection
+
+**Not run.** `CLOUD READ` Needs the cloud settings and Google sign-in.
 
 ```powershell
-.\scripts\worker.ps1 -Action Resume -Reason "Warehouse run finished; local state is ready to continue"
+uv run --no-sync dbt debug --project-dir models --profiles-dir data/dbt/profiles
 ```
 
-The worker's seven-day local refresh interval and the weekly warehouse build are separate schedules. The warehouse command does not trigger the worker's next update. The local worker appends raw response bodies to BigQuery before parsing; it does not run the warehouse build.
+## Terraform
 
-The granular offline `state-export`, `input-snapshot` and `warehouse-prepare` commands and explicit `warehouse-load` remain available. Load-plan contract v3 records an optional source-dataset override for expiring scratch tests; normal loads still target `space_launch_atlas_source`. Prepared files use a short hash prefix plus a full-identity collision check to stay within Windows path limits. Raw manifests and bodies are still verified from local files for replay and warehouse snapshot integrity; the separate raw-response archive contains their exact HTTP response bodies in BigQuery.
+Files are in `infra/terraform/`. State is a **local, ignored file**: back it up securely.
+Do not add a Cloud Storage backend.
 
-Cloud integration is opt-in and uses the existing scratch dataset, local ADC, and seven-day expiration:
+> **Warning: check every plan for deletions.** Optional resources default to **off**. If a
+> variable that created one is missing, the plan proposes to **delete** it, including the
+> dashboard reader identities, the health job or the Cloud Run job. If a plan shows a
+> deletion you did not intend, stop.
+
+### Variables
+
+| Variable | Default | Controls |
+|---|---|---|
+| `project_id`, `location` | Required | Existing project and BigQuery location |
+| `dataset_prefix` | `space_launch_atlas` | Dataset names |
+| `enable_app_reader`, `app_reader_operator` | Off, empty | Local dashboard reader and who may impersonate it |
+| `enable_render_reader` | Off | Hosted dashboard reader |
+| `enable_render_keepalive` | Off | Cloud Scheduler health job |
+| `worker_image_uri` | Empty | Cloud Run job; empty means no job |
+| `enable_data_studio_service_account` | Off | Optional Data Studio identity; needs a managed organization |
+
+On the operator PC, ignored files keep three flags set: `app-reader.auto.tfvars.json`,
+`render-reader.auto.tfvars.json` and `render-keepalive.auto.tfvars.json`. **No such file
+sets `worker_image_uri`**, so supply it. Read the current image from local state
+(**tested**):
 
 ```powershell
-$env:RUN_BIGQUERY_INTEGRATION = "1"
-uv run --locked --group warehouse --env-file .env.local python -m pytest tests/test_bigquery_releases.py tests/test_reporting_pipeline.py -m integration --basetemp .pytest-tmp -q
-Remove-Item Env:RUN_BIGQUERY_INTEGRATION
+terraform -chdir=infra/terraform state show 'google_cloud_run_v2_job.worker[0]' | Select-String '\simage\s+='
 ```
-
-The data-release test executes two complete, mocked-source 1957 histories through the actual load/dbt/retain/activate chain; all fixture source/model/reporting tables stay in scratch. It checks reader views, changed candidates, stale publication, failed dbt work, rollback and corrupted retained data. Its combined 15-view reader query uses a separate 250 MB cap because BigQuery's per-table billing minimum requires about 170 MiB; ordinary pipeline jobs keep the 100 MB cap. Default tests remain offline. dbt parse validates 31 models, 11 sources, 102 data tests and 6 unit tests with placeholders and no ADC.
-
-The earlier Dagster stall was a sandbox restriction on Windows asyncio's local socket pair, not a warehouse or OAuth failure. Execution works in a normal terminal; a restricted test runner needs local-loopback access. Do not weaken Windows security settings or grant broader cloud scopes to solve it.
-
-### Local dbt authentication with Google Cloud CLI ADC
-
-The active local credential is Google Cloud CLI Application Default Credentials (ADC), stored outside the repository at `%APPDATA%\gcloud\application_default_credentials.json`. Google Cloud CLI 593.0.0 is installed per-user under `%LOCALAPPDATA%\GoogleCloudSDK\google-cloud-sdk`. ADC login completed on 2026-11-11 with the explicit scope `https://www.googleapis.com/auth/cloud-platform`; Cloud SQL was not selected. The user approved this broader OAuth grant after the BigQuery-only gcloud scope was rejected before login. This scope is not a grant of every IAM role: actual access still depends on the signed-in account's IAM permissions. This workflow used BigQuery only. The private dbt profile still declares BigQuery and caps billed query bytes at 1,000,000,000; this does not narrow the scope in the ADC grant. This local user credential is not an unattended runner identity.
-
-To authenticate again, ensure `.env.local` has `GCP_PROJECT_ID`, then run in PowerShell from the repository root:
 
 ```powershell
-$projectLine = Get-Content '.env.local' | Where-Object { $_ -match '^GCP_PROJECT_ID=' } | Select-Object -First 1
-if (-not $projectLine) { throw 'GCP_PROJECT_ID is missing from .env.local' }
-$projectId = ($projectLine -split '=', 2)[1].Trim().Trim('"')
-if (-not $projectId) { throw 'GCP_PROJECT_ID is missing from .env.local' }
-& (Join-Path $env:LOCALAPPDATA 'GoogleCloudSDK\google-cloud-sdk\bin\gcloud.cmd') auth application-default login --scopes=https://www.googleapis.com/auth/cloud-platform --project=$projectId --billing-project=$projectId
+$env:TF_VAR_worker_image_uri = '<image-from-the-line-above>'
 ```
 
-Do not set `GOOGLE_APPLICATION_CREDENTIALS`; leaving it unset lets Google libraries discover standard ADC. Do not copy ADC/client credentials into `.env.local`, the repository, logs or chat. The profile uses `method: oauth`; for connection verification, run `uv run --env-file .env.local --group warehouse dbt debug --project-dir models --profiles-dir data/dbt/profiles`. The standard ADC path was discovered automatically in the successful final check. An unattended runner needs a separate identity design.
+`infra/terraform/terraform.tfvars.example` shows the basic values; Terraform does not load
+it automatically.
 
-Verified 2026-11-11: the standard ADC file exists at the documented Windows location and the guarded full-history warehouse run authenticated successfully, passed all 139 enabled dbt models/tests and published a release. The scheduler sets `GOOGLE_CLOUD_PROJECT` and `GCLOUD_PROJECT` from the nonsecret `.env.local` project setting because the user ADC itself has no default project. No credential JSON or token is stored in this repository. Google documents that gcloud user ADC is distinct from CLI command credentials and that local user ADC uses the broad `cloud-platform` scope by default; see [ADC behavior](https://docs.cloud.google.com/docs/authentication/application-default-credentials), [local ADC setup](https://docs.cloud.google.com/docs/authentication/set-up-adc-local-dev-environment?hl=en) and [gcloud ADC login options](https://docs.cloud.google.com/sdk/gcloud/reference/auth/application-default/login).
+### Operator permissions
 
-The earlier dedicated Desktop OAuth client/helper is a narrower but inactive fallback. Its app is still in Testing and its BigQuery-only refresh token is subject to the seven-day Testing limit; those rules do not describe the current gcloud ADC. Public branding/domain setup remains deferred because it is unnecessary for this personal local workflow. See [Desktop OAuth](https://developers.google.com/identity/protocols/oauth2/native-app) and [refresh-token rules](https://developers.google.com/identity/protocols/oauth2/#expiration).
+Your signed-in account must be allowed to enable APIs, manage service accounts, manage
+BigQuery datasets and their access, and grant project roles. Typical broad roles are
+Service Usage Admin, Service Account Admin, BigQuery Admin and Project IAM Admin; a narrower
+custom role is better. Terraform does not grant these to you.
 
-### First bounded BigQuery Console verification (2026-11-07)
+### Initialize, plan and apply
 
-Using the signed-in BigQuery Console in the configured project, four datasets (`space_launch_atlas_source`, `space_launch_atlas_staging`, `space_launch_atlas_core`, `space_launch_atlas_marts`) were created in `europe-west1`. Eleven Parquet files from snapshot `sla-input-v1-dea2e86fe3ca85b9918b6587e3658325f7084646426ac84b1dbdb87e8a90a04a` were uploaded into the source dataset, with names prefixed `sla_dea2e86fe3ca85b9918b6587_`. The local input files total 224,815 bytes. A BigQuery `COUNT(*)` query matched local row counts: bridge configuration/family 138; launch site 28; pad 77; provider 42; vehicle configuration 117; vehicle family 50; launch attempts 290; upcoming schedule 179; observations 598; current launch records 577; stage flights 73. These rows have different grains and must not be added as a launch total.
+All steps here are **not run** in this review. Load the cloud settings first.
 
-The dataset DDL and initial scripted count job showed 0 bytes processed; the final single-SELECT result was successful, but its byte figure and individual load job IDs were not captured. The UI used Parquet schemas and bypassed the Python load adapter, deterministic job IDs and receipt checks. No GCS archive, dbt run/test, scratch quality suite or release was created. At that point local ADC was unresolved; the subsequent CLI ADC setup is recorded above.
-
-`.env.example` lists actual nonsecret settings, but the CLI does not automatically load `.env` files. Set environment variables explicitly, e.g. `$env:LOCAL_DATA_DIR = './data'` in PowerShell. Only local mode and the verified LL2 production source are accepted; no token is read. Supply a descriptive User-Agent. Credentials, raw/state and caches stay out of Git.
-
-## Offline demo and bounded live access
+`DOWNLOADS` when providers are not installed:
 
 ```powershell
-uv run python -m launch_atlas import-raw --input tests/fixtures/ll2_history_1957.json --observed-at 2026-11-01T17:04:49.556708+00:00 --orbital-only --run-id demo-1957
-uv run python -m launch_atlas replay --run-id demo-1957
+terraform -chdir=infra/terraform init -backend=false -input=false
 ```
 
-The fixture has three 1957 attempts (two successes, one failure). `--orbital-only` asserts source-query provenance; it does not make unknown scope a qualifying attempt. Import refuses an existing ID: replay it instead. Raw is under `data/raw/ll2/demo-1957/`; ten per-run Parquet tables and quality are under `data/normalized/demo-1957/`. This small slice is not a worldwide reliability estimate.
-
-Explicit live examples, with retries consuming the same request budget:
+Only for a new checkout adopting datasets that already exist (`CHANGES` local state), import
+each one. Example for `source`; repeat for `staging`, `core` and `marts`:
 
 ```powershell
-uv run python -m launch_atlas smoke --source ll2 --max-requests 2
-uv run python -m launch_atlas backfill --start-year 1957 --end-year 1957 --page-size 100 --max-requests 2 --run-id history-example
-uv run python -m launch_atlas backfill --resume --run-id history-example --max-requests 2
+terraform -chdir=infra/terraform import 'google_bigquery_dataset.layer[\"source\"]' "projects/$env:GCP_PROJECT_ID/datasets/space_launch_atlas_source"
 ```
 
-Smoke uses five detailed records per page by default. History/recent/upcoming source windows and page size are frozen in each run; resume does not replace them with new arguments. Completed resume uses no network. General explicit runs are capped at eight requests; the shared ledger is capped at 15/hour and provider refusal overrides it. Large detailed pages can time out. Exit codes: 0 completed/successful inspection; 2 safely incomplete/checkpointed; 1 failure. A partial run passing row checks is still incomplete.
-
-## Data layout
-
-- `raw/ll2/<run-id>/manifest.json`: query provenance, schema/parser versions, accepted pages, response attempts, request timing/status, checkpoint URL, completeness, plan/window metadata and validation report.
-- `raw/ll2/<run-id>/response-*.json.gz`: immutable compressed source bytes; SHA-256 is over the decompressed response.
-- `state/launch_atlas.sqlite`: acquisition/current state, semantic versions, sightings/events/conflicts, frozen plans/windows, per-window cursors, source request evidence and latest complete refresh horizon.
-- `quota.json`: shared local rolling request reservations and provider retry-after state. A failed transport still consumes a reservation.
-- `exports/generations/<revision-id>/`: immutable Parquet candidate, quality and manifest. `exports/active.json` points to the last validated generation.
-- `normalized/<run-id>/`: legacy/per-run replay outputs; not the cross-run state export.
-- `worker/superseded-replay-manifests.json`: manifest variants retained from older verification replays after their duplicate replay directories were removed. Canonical raw responses remain under `raw/`.
-- `.writer.lock`: exclusive local writer lock. A stale lock must be checked against its PID before removing that file only.
-- `warehouse/prepared/<snapshot-hash-prefix>/tables/`: local Parquet copies tagged with the input snapshot.
-- `warehouse/plans/<plan-hash-prefix>/load-plan.json`: deterministic, offline local-file-to-BigQuery load plan. No GCS upload is performed. A load receipt is written only after the explicit BigQuery loader confirms destination row counts.
-
-Do not delete raw evidence, SQLite state or quota history as routine recovery. Raw runs can reproduce current state offline. Keep backups together if moving the data root.
-
-## Step 2 commands
+`CLOUD READ`
 
 ```powershell
-# Create immutable plans before the first request
-uv run python -m launch_atlas plan-refresh --plan-id refresh-2026-11-07
-uv run python -m launch_atlas plan-backfill --plan-id history-1957-2026 --start-year 1957 --end-year 2026
-
-# Execute/resume within this invocation's ceiling and shared rolling ledger
-uv run python -m launch_atlas run-plan --plan-id refresh-2026-11-07 --max-requests 8
-uv run python -m launch_atlas run-plan --plan-id history-1957-2026 --max-requests 8
-
-# Inspect local progress and materialize a validated generation
-uv run python -m launch_atlas state-status
-uv run python -m launch_atlas state-export
-
-# Offline replay/reconstruction to an empty, separate output directory
-uv run python -m launch_atlas rebuild-state --output-dir data/rebuild-check
+terraform -chdir=infra/terraform plan -out change.tfplan
 ```
-
-Use new unique plan IDs for new frozen windows; a saved plan's bounds, filters, parser/policy versions and page size do not change on resume. `plan-refresh` freezes recent, upcoming and broad correction windows with their 30-day/90-day/48-hour policy. `plan-backfill` creates two annual passes. Dense historical windows can be replaced with monthly children using the configured source-count threshold. `plan-reconcile` creates another pass for selected unstable windows. Do not report parent completion while children remain pending or pass content hashes disagree.
-
-Run at most the available shared quota allowance. LL2 documents a shared free request limit; this local ledger cannot see other consumers on the same IP. A `budget_stopped`, `retry_wait`, `throttled` or `quota_stopped` window remains incomplete and safely resumable. Respect `Retry-After`; do not create a second data root to bypass the shared quota ledger. Calls/retries are bounded by the invocation budget and the provider response.
-
-`state-merge --run-id ...` explicitly applies one complete validated run to SQLite. `state-export` writes a new generation and validates file checksums before replacing the active pointer. If a candidate fails, the prior active generation remains selected. `rebuild-state` uses completed `kind=live` runs only; add `--include-run-id <id>` to explicitly include an offline import. It refuses to replace a nonempty target and does not call the network. Rebuild raw artifact provenance and run manifests remain local.
-
-## Data and quality rules
-
-The launch attempt fact is launch grain; upcoming schedule is one row per launch ID per frozen horizon. Stages, payloads and family bridge rows must never multiply launch counts. Upcoming records retain source precision; supported precision maps to half-open UTC intervals and is selected by overlap with the frozen 90-day horizon. Unsupported intervals and unknown orbital scope remain visible in coverage. Unknown mission/orbit scope is excluded from orbital attempt metrics, not inferred from names or counters.
-
-Each complete source window means its saved query finished, not that LL2 is globally complete. Offset pagination can move under the extraction; two-pass comparison and bounded corrections reduce the risk but do not establish a provider snapshot. Track pending, split, unreconciled and conflicting windows separately. Never merge launch success, landing success, schedule movement or data coverage into a composite score.
-
-Transient transport/500/502/503/504 failures receive at most three attempts within quota. Redirects and unsafe pagination are rejected. Raw errors are retained but never normalized as empty successful data. Fix validation or parser issues and replay from saved raw. A request accepted before a crash still counts against the reservation ledger.
-
-Local retention stays manual: preserve raw evidence, source request provenance, current SQLite state and observation history. Exact LL2 response bodies also have a BigQuery archive, but there is no persistent GCS archive or durable hosted worker-state store, and no pruning task is configured. Verify available disk before large backfill batches; stop safely if storage becomes insufficient.
-
-## Checks and future stages
-
-Terraform installation, resource declarations, live deployment and offline mock checks are documented in [infra/README.md](../infra/README.md). Terraform was applied to the authorized project; its last recorded refresh plan was clean. Two opt-in BigQuery integration tests verified release metadata and the actual load/dbt/retention/activation chain in expiring scratch, including stale/failed candidates, reader consistency, rollback and corruption rejection. The six-op Dagster job executes locally. The first full-history production release was published; its run evidence is summarized in ROADMAP.md. The earlier Windows stall was caused by sandbox-blocked asyncio loopback; see ROADMAP.md for current execution evidence.
-
-Default tests are offline. Install `uv sync --locked --group warehouse` for all-code checks, then run Ruff lint/format, Pyright and `pytest --basetemp .pytest-tmp`. Linux and Windows CI have both passed these checks without cloud credentials. The base CLI runtime remains usable without the warehouse group.
-
-The LL2 acquisition worker and guarded warehouse task were installed and reported Ready earlier, but both Windows Task Scheduler registrations were disabled on 2026-11-14 at the user’s request. No local worker process was running after the manual test. The same local Dagster dependency chain completed a fresh candidate-only run on 2026-11-14: 108 dbt tests and 15 reporting-relation checks passed, with the production pointer unchanged. Data Studio’s no-cost edition requires a Google account and hosted report/data-source creation, not a server instance. The user’s personal Google account owns the private report and queries BigQuery under the documented scoped IAM exception. All six report sources remain on production relations; the report remains private and has no recurring refresh schedule. Managed Workspace/Cloud Identity is required only for Data Studio’s optional service-account mode. The console last showed an active trial; no account upgrade, paid usage or GCS is authorized. Continuing within free usage after the trial requires active billing or a compatible alternative. Current run usage and local cadence are summarized in ROADMAP.md.
-
-
-## Local Dash application
-
-The application reads BigQuery directly and starts without provisioning or refreshing warehouse data. Install the locked `app` group and run from the repository root:
 
 ```powershell
-uv sync --locked --group app --group warehouse
-uv run --group app python -m launch_atlas.app
+terraform -chdir=infra/terraform show change.tfplan
 ```
 
-Visit `http://127.0.0.1:8050`. To use another local port, append `--port 8051`. The server binds only to loopback. Stop with Ctrl+C.
-
-The default project is the existing Atlas project. `ATLAS_PROJECT_ID` can override it. `ATLAS_READER_SERVICE_ACCOUNT` overrides the default `sla-app-reader@<project>.iam.gserviceaccount.com`. Google user ADC is read from the standard location, honoring `CLOUDSDK_CONFIG` or an explicit `GOOGLE_APPLICATION_CREDENTIALS` path. Secrets and account configuration stay outside version control. The app never loads `.env.local` implicitly.
-
-The reader requests short-lived `bigquery.readonly` impersonation tokens. Its IAM grants query-job creation and read access only to the reporting/source datasets. The human operator has Token Creator only on that reader. Terraform definitions are in `infra/terraform/app_reader.tf`; the local enable flag/operator member are in ignored `app-reader.auto.tfvars.json`. Enabling IAM Credentials and creating these bindings required and received explicit approval on 2026-11-21. No key, paid host, public endpoint, schedule, data write or release activation was created.
-
-### Render deployment configuration
-
-The user deployed the merged `render.yaml` Blueprint on 2026-11-22. The public URL is [https://space-launch-atlas.onrender.com](https://space-launch-atlas.onrender.com/). Its configured runtime is Python 3.12 in Frankfurt on Free, with one Gunicorn worker/four threads and `/healthz`. The approved key is `bigquery-reader.json` in Render environment group `space-launch-atlas-reader`, mounted at `/etc/secrets/bigquery-reader.json`. `ATLAS_AUTH_MODE=hosted` requests `bigquery.readonly` and rejects an unexpected reader email. Fresh signed-out public data loading was verified; local mode still uses user ADC to impersonate `sla-app-reader`.
-
-Terraform created `sla-render-reader`, BigQuery Job User and Data Viewer on only reporting/source (four additions, no changes/deletions). It also manages the Organization Policy API used for inspection. The user approved one JSON key and a service-account-only exception. Their existing Organization Administrator and Project Owner roles were verified. Temporary Policy Administrator, Tag Administrator and Tag User grants were limited to one hour as a fallback; all three were explicitly removed after setup. A temporary tag-conditioned project policy allowed the key only on `sla-render-reader`. The policy override and tag binding/key/value were deleted afterwards; effective `iam.disableServiceAccountKeyCreation` is again unconditionally enforced. Render group [space-launch-atlas-reader](https://dashboard.render.com/env-group/evg-dc1ge8etlv9c73c1nu90) shows one saved secret file and zero variables. The protected local key copy and clipboard were cleared; the key was never placed in Git, chat or Terraform state.
-
-For key rotation, repeat the approved temporary scoped exception using the organization administrator, create one replacement key outside Terraform state, replace the Render secret file, deploy and verify the hosted reader, then revoke the old key. Restore policy inheritance and remove temporary grants/tags after issuance. The original local key copy is not retained. Keep `enable_render_reader=true` in ignored local tfvars while the hosted reader exists; the local `render-reader.auto.tfvars.json` records this flag.
-
-The active health schedule is the Terraform-managed GCP job `sla-render-keepalive` in `europe-west1`. It sends GET `https://space-launch-atlas.onrender.com/healthz` at explicit UTC minutes 4/9/14/.../59, with a 90-second deadline and one retry. It uses the public URL without target credentials or a request body; it performs no data acquisition or warehouse work. The first automatic execution was scheduled at 2026-11-23 19:54:00.844 UTC and finished with HTTP 200 at 19:54:33.619 UTC. No manual Scheduler invocation was used. A separate public check returned exact body `ok`. Health proves process liveness; periodically check full dashboard data loading too.
-
-The GitHub workflow `.github/workflows/render-keepalive.yml` remains on `main` as a standby, with `RENDER_APP_URL=https://space-launch-atlas.onrender.com` and `RENDER_KEEPALIVE_ENABLED=false`, both read back after GCP verification. Manual checks passed, but GitHub eventually delivered only two automatic runs during the observed interval, at 2026-11-23 00:48 and 08:20 UTC. Their hours-long gaps did not meet the five-minute requirement. Historical diagnosis follows below.
-
-The public app and initial acceptance are complete. The earlier local predeployment check on 2026-11-22 observed 46,536,851,456 month-to-date billed query bytes and 535,966,981 stored bytes, with the billing account open/enabled and only this project attached. Before deployment, Render Hobby had no card/charges and unused allowances. A Linux Gunicorn process group limited to 512 MiB (no swap) and 0.1 CPU peaked at 224,829,440 bytes while loading the actual release and serving four clients. The cold callback took 8.265 s; concurrent cached callbacks took 2.702–5.076 s. The read-only query hit cache and billed zero bytes. All five pages passed local acceptance at four widths; the probe container/token file were removed. These are local results, not deployed Render memory/latency measurements. Public acceptance subsequently verified five pages, representative controls, reload, exact release/snapshot, mobile overview/manifest/map, HTTPS and no browser console errors. Evidence is ignored under `data/render-setup/` and `data/render-live/`. Longer operation, hosted resource metrics, restart recovery and credential refresh remain unverified.
-
-
-For a future rebuild, use the same Blueprint on `main`; do not create a duplicate service. Keep the repository root directory and root `render.yaml` path. `.python-version` selects Python 3.12 and the installed `.venv/bin/gunicorn` starts the server. Render auto-deploys after checks pass. To recover after a failed deploy, select the previous successful deploy in Render and use its rollback control; the app reads the active validated BigQuery release and does not run ingestion/dbt. A fresh process must reload data and has no durable cache. An in-process failed edition reload keeps the prior loaded edition visible. To clear the eight-edition process cache deliberately, use Render Manual Deploy → Deploy latest commit, then verify health, page data and release details. No restart or rollback was triggered during this acceptance.
-
-
-To temporarily stop GCP pings, run `gcloud scheduler jobs pause sla-render-keepalive --project project-5584fea9-baf6-40ef-a9a --location europe-west1`; to restart them, replace `pause` with `resume` and verify a later automatic execution in Cloud Logging. A later Terraform apply may restore the configured unpaused state. Keep the ignored `infra/terraform/render-keepalive.auto.tfvars.json` with `enable_render_keepalive=true` while this job exists. A rebuild/operator must preserve this flag and the existing paused worker image, and inspect the full plan before applying.
-
-To use the retained GitHub standby deliberately, set `RENDER_KEEPALIVE_ENABLED=true` and dispatch it from `main`, then inspect actual `schedule` events separately from manual runs. Return the flag to false when GCP is the active health scheduler. GitHub scheduling is best effort and can stop after 60 days without repository activity. Render can still restart or suspend a free service; successful pings do not guarantee continuous availability.
-
-If no automatic run appears, first distinguish a missing trigger from a failed or skipped job. Inspect the workflow's state, default-branch file, repository Actions permissions and non-secret URL/enabled variables. On 2026-11-22 at 20:00 UTC these checks passed, but no automatic run had appeared in over three hours. A disable/re-enable attempt at 20:01 UTC restored the workflow to `active`, and [manual run 45064040965](https://github.com/RM3006/orbital-pulse/actions/runs/45064040965) passed. The scheduler's internal cause remains unconfirmed. [GitHub's troubleshooting guide](https://docs.github.com/en/actions/how-tos/troubleshoot-workflows#scheduled-workflow-stopped-running) also describes an enabled schedule failing because of its associated actor and recommends a write-authorized commit changing the cron; do not assume that cause without evidence. Verify actual `schedule` events after any recovery attempt.
-
-PR #5 was merged with user approval at 20:07:33 UTC after Ubuntu/Windows CI passed. The new default-branch file was verified, and [manual run 45064932337](https://github.com/RM3006/orbital-pulse/actions/runs/45064932337) passed on the merge commit at 20:10:46 UTC. This does not prove automatic recovery.
-
-The user approved provisioning on 2026-11-23. Terraform added only the Scheduler API and one health job. Before creation, billing was enabled with only this project attached and all 34 supported Scheduler locations contained zero jobs; the new job occupies one of the [three free jobs per billing account](https://cloud.google.com/scheduler/pricing). Paused jobs count toward that allowance, and adding other jobs requires another capacity check. Formatting/validation, all eight mock contracts and a full refreshed no-drift plan pass. Retry configuration is `retry_count=1`, `max_retry_duration=0s`: [Google documents](https://docs.cloud.google.com/scheduler/docs/configuring/retry-jobs) that specifying a nonzero retry duration can force extra attempts beyond the count. The disabled-case test supplies an explicit false flag to stay independent of local deployment tfvars.
-
-For this REST query-results path, Google documents no extraction or transfer charge for accessing query results through the BigQuery API; it does not use `EXPORT DATA`, Cloud Storage exports or the Storage Read API. Query processing still counts toward the monthly allowance. Render charges usage against its shared bandwidth/build allowances; without a card, its documented behavior on exhaustion is suspension/new-build disablement rather than a paid overage. Future traffic, restarts, newer/larger releases and billing-trial continuity require monitoring. Sources: [BigQuery pricing](https://cloud.google.com/bigquery/pricing#data_extraction_pricing), [Render Free limits](https://render.com/docs/free), [Render Python version](https://render.com/docs/python-version).
-
-A first page load checks the active pointer and validated manifest, then reads retained rows, including configuration/family membership, with a single release/snapshot pair. It also resolves the corresponding source launch-context table for names, dimensions and qualified launch rows. A dry run precedes the SELECT, capped at 250 MB. No disk snapshot is used. The process caches up to eight editions, with no BigQuery queries for filters, comparisons, search or pagination; a reload checks for a new active release and preserves the previous edition on failure. Restart after eight distinct releases to clear the bounded cache. The expanded query billed 125,829,120 bytes on its first uncached load; a later identical load hit BigQuery's query cache and billed zero bytes.
-
-The map uses Plotly MapLibre with attributed CARTO/OpenStreetMap tiles. Browsers need outbound access to the tile/font endpoints for the basemap; no Mapbox token, paid map account or new cloud resource was configured. World view, Florida close-up, zoom buttons, scrolling, dragging and point selection are available. World wrapping is disabled on the MapLibre instance; the responsive map is capped at 1100 px and World view fits one world and the mapped latitude range in a responsive 2:1 frame. Map/selector coverage is all 27 located sites active since January 2024 in this edition; the heatmap retains the six busiest sites. Site and Florida controls explicitly reset the camera after a user zoom/pan. Selecting a site zooms to its actual coordinates. Kennedy and Cape Canaveral overlap at world scale because their coordinates are close; the close-up separates their markers. Browser acceptance waits for tile loading and resizing before screenshots.
-
-If the page reports a connection error, check ADC validity, permission to impersonate the reader, the reader's BigQuery roles, and outbound access to Google APIs. The app intentionally does not fall back to a broader user credential or example data. Error messages do not include auth responses or SQL. If the active snapshot's source labels have expired or disappeared, loading fails rather than mixing editions.
-
-For browser acceptance with the local server running:
+`CHANGES` Apply only the plan you reviewed:
 
 ```powershell
-uv run playwright install chromium
-uv run --group app python scripts/verify_atlas_app.py
+terraform -chdir=infra/terraform apply -input=false change.tfplan
 ```
 
-Screenshots and `acceptance.json` go to ignored `data/app-review/`. The current acceptance includes 20 page/viewport captures plus Florida, 1900 px single-world and compact B1063-context captures, comparison years, searchable/paginated outcomes, serial-only flight histories and associated vehicle context, unchanged fleet totals, ascending manifest windows and planned-provider/configuration/family bars. It also checks every mapped site has a selector option, selection beyond the first six works, all markers are inside World view, and reuse values are black above smaller grey labels. It checks that provider/configuration bar totals match the filtered manifest count and that overlapping family bars carry a non-additivity note. Default pytest remains offline. Changes to source data can legitimately change counts and chart labels relative to the approved 11 November screenshots; typography, layout and interactions remain the reference. Actual stored-byte/query headroom should be checked before sustained testing; the per-query cap does not enforce the billing account's 1 TiB monthly allowance.
+Expected after a follow-up plan: no changes. Datasets and the raw table are protected from
+Terraform deletion. Mock tests do not prove live permissions or policies.
+
+## Hosted app
+
+| Item | Value |
+|---|---|
+| Address | <https://space-launch-atlas.onrender.com> |
+| Definition | `render.yaml`: free plan, Frankfurt, Python from `.python-version`, one Gunicorn worker with four threads, health path `/healthz` |
+| Deploys | Automatically after checks pass, on the branch connected in Render |
+| Credentials | Secret file `bigquery-reader.json` in the Render environment group `space-launch-atlas-reader` |
+
+The branch is chosen in Render, not in `render.yaml`. It was connected to `main` when the
+app was set up; confirm it there.
+
+### Check the app
+
+**Tested.**
+
+```powershell
+curl.exe -s --max-time 90 https://space-launch-atlas.onrender.com/healthz
+```
+
+Expected: `ok`. This proves only that the process is up. Also open the site and check that
+pages load and show the expected data date and release. A sleeping free instance can take
+a while to answer.
+
+### First deployment, redeploy and rollback
+
+**Unverified** website steps. `CHANGES`
+
+1. First time only: in Render, create a **Blueprint** from the GitHub repository, using the
+   root `render.yaml`. Do not create a second service for the same app.
+2. First time only: create the environment group above and add the secret file.
+3. Redeploy: open the service and choose **Manual Deploy → Deploy latest commit**. This also
+   clears the app's in-memory releases.
+4. Failed deploy: choose the last successful deploy and use its **rollback** control.
+5. After any of these, run **Check the app**.
+
+The free plan sleeps without traffic, can restart or suspend the service, and has monthly
+limits on hours, builds and bandwidth. Stop and review rather than enabling paid features.
+
+### Health job
+
+The Terraform job `sla-render-keepalive` in `europe-west1` requests `/healthz` every five
+minutes. All commands are **not run**.
+
+`CLOUD READ`
+
+```powershell
+gcloud scheduler jobs describe sla-render-keepalive --project $env:GCP_PROJECT_ID --location europe-west1
+```
+
+`CHANGES` Pause, or resume:
+
+```powershell
+gcloud scheduler jobs pause sla-render-keepalive --project $env:GCP_PROJECT_ID --location europe-west1
+```
+
+```powershell
+gcloud scheduler jobs resume sla-render-keepalive --project $env:GCP_PROJECT_ID --location europe-west1
+```
+
+A later Terraform apply can restore the running state. After resuming, confirm a new
+automatic run in Cloud Logging. Adding more Scheduler jobs on the billing account needs a
+new check of the free job allowance, which counts paused jobs too.
+
+### GitHub standby
+
+Keep it off while the health job is active. Read commands are **tested**:
+
+```powershell
+gh variable list
+```
+
+```powershell
+gh run list --workflow render-keepalive.yml --limit 5
+```
+
+Expected while off: scheduled runs show `skipped`.
+
+**Not run.** `CHANGES` To use it, set `RENDER_APP_URL` to the app address and enable it:
+
+```powershell
+gh variable set RENDER_KEEPALIVE_ENABLED --body true
+```
+
+```powershell
+gh workflow run render-keepalive.yml --ref main
+```
+
+Set it back to `false` afterwards. GitHub schedules are best effort, can be delayed by
+hours, and stop after 60 days without repository activity. A manual run does not prove that
+scheduled runs work.
+
+### Replace the hosted reader key
+
+**Not run.** `CHANGES` Needs an organization administrator, because key creation is blocked
+by policy.
+
+1. Create a temporary exception that applies only to `sla-render-reader`.
+2. Create one new key outside Terraform. Never put it in the repository, Terraform state,
+   logs or chat.
+3. In Render, replace the secret file `bigquery-reader.json`, deploy, and **Check the app**,
+   including data loading.
+4. Delete the old key and your local copy of the new one.
+5. Remove the exception and every temporary role, and confirm that key creation is blocked
+   again.
+
+## Cloud Run worker test
+
+> `DO NOT RUN` the existing job until a new image is deployed. The last recorded image
+> ignores the one-request limit. The code is fixed, but no newer image is recorded.
+
+This is a test of a hosted worker, not a schedule. It has no durable state. All steps are
+**not run**.
+
+1. `CHANGES` Build an image. The script uses a temporary private storage bucket for the
+   source and prints the new image address:
+
+```powershell
+uv run --no-sync python scripts/cloud_build_worker.py
+```
+
+Options: `--env-file`, `--tag`, `--max-wait-seconds`. If the build is still running when the
+wait ends, the bucket is kept and its name is printed.
+
+2. `CHANGES` Set `TF_VAR_worker_image_uri` to the new address, then plan and apply as in
+   [Terraform](#terraform).
+3. `LIVE API` `CHANGES` Run one execution with a one-request limit. The local worker must be
+   waiting for its weekly refresh with a passed history audit. Find the job's current
+   execution count in the Cloud Run console and pass it; the script refuses to start if it
+   differs:
+
+```powershell
+uv run --no-sync python scripts/run_cloud_worker_once.py --confirm-live-ll2 --max-requests 1 --expect-requests 1 --expected-execution-count '<current-count>'
+```
+
+Expected: `"status": "verified"` with matching raw rows and checksums. Other options:
+`--env-file`, `--job`, `--data-dir`, `--max-wait-seconds`. The run uses a copy of the local
+state and does not update your local data. After a failure, keep the temporary tables for
+review (they expire after two hours), count any requests it made against the hourly limit,
+and do not retry blindly.
+
+`scripts/verify_source.py` is the one-time first source check. **Do not run it again**: it
+calls the live API outside the shared request ledger.
+
+## Git and releases of code
+
+Merging into the branch Render watches can redeploy the public app once checks pass.
+
+**Not run** as written. Start a branch from the latest `main`:
+
+```powershell
+git fetch origin
+```
+
+```powershell
+git switch -c '<type>/<short-name>' origin/main
+```
+
+Review changes, then commit with a [conventional message](https://www.conventionalcommits.org/)
+such as `feat:`, `fix:`, `docs:` or `chore:`:
+
+```powershell
+git status
+```
+
+```powershell
+git add '<files>'
+```
+
+```powershell
+git commit -m 'docs: describe the change'
+```
+
+`CHANGES` The repository is public:
+
+```powershell
+git push -u origin '<type>/<short-name>'
+```
+
+```powershell
+gh pr create --base main
+```
+
+```powershell
+gh pr checks
+```
+
+Merge only after both checks pass. Never commit credentials, `.env.local`, raw data, state,
+Terraform state or variable files.
+
+## Data folder
+
+| Path under `data/` | Content |
+|---|---|
+| `raw/ll2/<run-id>/` | `manifest.json` and immutable `response-*.json.gz` files |
+| `state/launch_atlas.sqlite` | Current records, history, plans and conflicts |
+| `quota.json` | Shared request ledger and wait times |
+| `exports/generations/`, `exports/active.json` | Parquet exports and the pointer to the last valid one |
+| `normalized/<run-id>/` | Output of one replayed run |
+| `snapshots/` | Input snapshots |
+| `worker/` | Worker state, stop marker, batch results, audits and lock |
+| `warehouse/` | Prepared files, load plans, run records and schedule logs |
+| `.writer.lock` | Lock held while something writes the data folder |
+
+**Never delete raw runs, the SQLite state or the quota ledger to fix a problem.** Nothing
+is removed automatically; check free disk space before large collections. Keep these
+together if you move the data folder, and back them up.
+
+## Troubleshooting and recovery
+
+| Symptom | What to do |
+|---|---|
+| `Data directory is locked` | Find the process ID in `data/.writer.lock` (command below). Only if that process no longer runs, delete this one file |
+| Worker `blocked` | Read `failure` in `worker/state.json`, the last batch and its raw run. Fix the cause, then `worker-resume` |
+| `quota_stopped`, `throttled`, `retry_wait` | Wait for the saved time, then resume. Do not delete the ledger |
+| `Three consecutive failed attempts` | Check the saved responses and the source, then `worker-resume` with a reason |
+| Validation or parser failure | Fix the code, then `replay` from saved raw data |
+| Passes disagree, or conflicts exist | Inspect the records. Use `plan-reconcile` for history passes; conflicts block publication |
+| Warehouse run fails | Read `failure.json` and `logs/dbt.log` in the run folder. The active release is unchanged. Fix, then run again |
+| Dashboard cannot load data | Check the sign-in, impersonation permission, reader roles and network. There is no fallback to your own account or sample data |
+| Dashboard asks for a restart | It holds eight releases; restart it |
+| Pyright or tests report missing packages | Run **Install packages** with both groups |
+| `Existing task belongs to a different checkout` | See [Fix the old Windows task registrations](#fix-the-old-windows-task-registrations) |
+| Terraform plan shows unexpected deletions | Stop. Set the missing variables |
+| Dagster hangs on Windows in a restricted shell | Use a normal terminal; the sandbox may block local sockets. Do not weaken Windows security |
+
+Check whether a lock owner still runs:
+
+```powershell
+$lockPid = Get-Content data\.writer.lock; Get-Process -Id $lockPid -ErrorAction SilentlyContinue
+```
+
+No output means that the process has ended.

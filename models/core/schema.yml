@@ -9,7 +9,10 @@ models:
       - name: launch_id
         data_tests: [not_null, unique]
   - name: core_launch_attempt
-    description: Qualifying orbital attempts with known launched status and nonfuture NET.
+    description: |
+      One qualifying orbital attempt per launch and snapshot.
+
+      {{ doc("orbital_attempt") }}
     columns:
       - name: input_snapshot_id
         data_tests: [not_null, contains_only_requested_snapshot]
@@ -34,18 +37,21 @@ models:
               arguments:
                 values: [success, failure, partial_failure, unresolved]
   - name: core_dim_provider
+    description: One row per provider_id and snapshot.
     columns:
       - name: input_snapshot_id
         data_tests: [not_null, contains_only_requested_snapshot]
       - name: provider_id
         data_tests: [not_null, unique]
   - name: core_dim_vehicle_configuration
+    description: One row per vehicle configuration_id (variant) and snapshot.
     columns:
       - name: input_snapshot_id
         data_tests: [not_null, contains_only_requested_snapshot]
       - name: configuration_id
         data_tests: [not_null, unique]
   - name: core_dim_vehicle_family
+    description: One row per vehicle family_id and snapshot.
     columns:
       - name: input_snapshot_id
         data_tests: [not_null, contains_only_requested_snapshot]
@@ -75,12 +81,14 @@ models:
                 to: ref('core_dim_vehicle_family')
                 field: family_id
   - name: core_dim_launch_site
+    description: One row per site_id and snapshot, with coordinates and current country.
     columns:
       - name: input_snapshot_id
         data_tests: [not_null, contains_only_requested_snapshot]
       - name: site_id
         data_tests: [not_null, unique]
   - name: core_dim_pad
+    description: One row per pad_id and snapshot, linked to a launch site.
     columns:
       - name: input_snapshot_id
         data_tests: [not_null, contains_only_requested_snapshot]
@@ -125,7 +133,8 @@ models:
                 to: ref('core_launch_current')
                 field: launch_id
   - name: core_upcoming_schedule
-    description: One supported schedule interval per launch within the snapshot's frozen horizon.
+    description: |
+      {{ doc("upcoming_manifest") }}
     columns:
       - name: input_snapshot_id
         data_tests: [not_null, contains_only_requested_snapshot]

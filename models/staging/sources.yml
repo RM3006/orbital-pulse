@@ -7,24 +7,45 @@ sources:
     schema: "{{ env_var('DBT_SOURCE_DATASET', 'space_launch_atlas_source') }}"
     tables:
       - name: launch_record_current
+        description: One accepted current record per launch_id, including upcoming launches.
         identifier: "{{ var('source_table_prefix', 'sla_parse_only') }}_launch_record_current"
       - name: dim_provider
+        description: One row per provider_id. Country codes are the source's current values.
         identifier: "{{ var('source_table_prefix', 'sla_parse_only') }}_dim_provider"
       - name: dim_vehicle_configuration
+        description: One row per vehicle configuration_id (variant).
         identifier: "{{ var('source_table_prefix', 'sla_parse_only') }}_dim_vehicle_configuration"
       - name: dim_vehicle_family
+        description: One row per vehicle family_id, with the parent family when supplied.
         identifier: "{{ var('source_table_prefix', 'sla_parse_only') }}_dim_vehicle_family"
       - name: bridge_configuration_family
+        description: >-
+          One row per configuration_id and family_id pair. A configuration can belong to
+          several families, so this bridge must not multiply launch counts.
         identifier: "{{ var('source_table_prefix', 'sla_parse_only') }}_bridge_configuration_family"
       - name: dim_launch_site
+        description: >-
+          One row per site_id (launch location), with coordinates and current country.
         identifier: "{{ var('source_table_prefix', 'sla_parse_only') }}_dim_launch_site"
       - name: dim_pad
+        description: One row per pad_id, linked to a site_id, with its own coordinates.
         identifier: "{{ var('source_table_prefix', 'sla_parse_only') }}_dim_pad"
       - name: stage_flight
+        description: >-
+          One row per launch_id and stage_flight_id, with source hardware, reuse and landing
+          fields. Missing values stay null; an empty list does not prove there was no stage.
         identifier: "{{ var('source_table_prefix', 'sla_parse_only') }}_stage_flight"
       - name: launch_observation
+        description: >-
+          One accepted semantic change per observation_event_key. A return to earlier
+          content is a new event.
         identifier: "{{ var('source_table_prefix', 'sla_parse_only') }}_launch_observation"
       - name: fact_launch_attempt
+        description: >-
+          The current records that qualify as orbital attempts, one row per launch_id.
         identifier: "{{ var('source_table_prefix', 'sla_parse_only') }}_fact_launch_attempt"
       - name: fact_upcoming_schedule
+        description: >-
+          One row per launch_id whose supported schedule interval overlaps the frozen
+          90-day horizon.
         identifier: "{{ var('source_table_prefix', 'sla_parse_only') }}_fact_upcoming_schedule"

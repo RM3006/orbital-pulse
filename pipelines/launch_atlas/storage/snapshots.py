@@ -37,7 +37,7 @@ def _project_root() -> Path:
 
 def _code_revision(root: Path) -> dict[str, Any]:
     files: dict[str, str] = {}
-    for fixed in ("pyproject.toml", "uv.lock", "docs/metrics.md"):
+    for fixed in ("pyproject.toml", "uv.lock"):
         path = root / fixed
         if path.is_file():
             files[fixed] = digest(path.read_bytes())

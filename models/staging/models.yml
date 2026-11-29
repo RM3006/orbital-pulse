@@ -1,0 +1,27 @@
+version: 2
+
+# Staging models are views. Each keeps only the rows of the requested input snapshot and
+# keeps the grain of its source table.
+models:
+  - name: stg_launch_record_current
+    description: Snapshot-filtered view of the current launch records.
+  - name: stg_dim_provider
+    description: Snapshot-filtered view of providers.
+  - name: stg_dim_vehicle_configuration
+    description: Snapshot-filtered view of vehicle configurations.
+  - name: stg_dim_vehicle_family
+    description: Snapshot-filtered view of vehicle families.
+  - name: stg_bridge_configuration_family
+    description: Snapshot-filtered view of the configuration and family bridge.
+  - name: stg_dim_launch_site
+    description: Snapshot-filtered view of launch sites.
+  - name: stg_dim_pad
+    description: Snapshot-filtered view of launch pads.
+  - name: stg_stage_flight
+    description: Snapshot-filtered view of stage-flight associations.
+  - name: stg_launch_observation
+    description: Snapshot-filtered view of launch observation events.
+  - name: stg_fact_launch_attempt
+    description: Snapshot-filtered view of orbital attempts.
+  - name: stg_fact_upcoming_schedule
+    description: Snapshot-filtered view of upcoming schedule intervals.

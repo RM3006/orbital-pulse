@@ -1,0 +1,30 @@
+version: 2
+
+exposures:
+  - name: printed_atlas_dashboard
+    label: Printed Atlas dashboard
+    type: dashboard
+    url: https://space-launch-atlas.onrender.com
+    owner:
+      name: Space Launch Atlas maintainer
+    description: |
+      Five-page Plotly Dash application: Overview, Providers & vehicles, Spaceports,
+      Reuse & landings, and Upcoming & coverage.
+
+      It does not query these dbt relations directly. It reads the retained copies of the
+      active reporting release, plus the launch names and providers from the source table of
+      the same input snapshot. Screen behaviour is defined by the code in
+      `pipelines/launch_atlas/app` and checked by `tests/test_atlas_app.py`.
+    depends_on:
+      - ref('mart_launch_attempt_daily')
+      - ref('mart_family_outcomes_daily')
+      - ref('mart_site_cadence')
+      - ref('mart_booster_flight')
+      - ref('mart_landing')
+      - ref('mart_upcoming_schedule')
+      - ref('mart_data_coverage')
+      - ref('core_dim_provider')
+      - ref('core_dim_vehicle_configuration')
+      - ref('core_dim_vehicle_family')
+      - ref('core_configuration_family')
+      - source('launch_atlas', 'launch_record_current')
