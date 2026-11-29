@@ -1,8 +1,27 @@
+import argparse
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
-from launch_atlas.cli import main
+from launch_atlas.cli import main, parser
 from launch_atlas.config import Settings
+
+
+def test_help_survives_redirected_windows_output() -> None:
+    # Redirected output on Windows uses the legacy code page instead of UTF-8.
+    completed = subprocess.run(
+        [sys.executable, "-m", "launch_atlas", "--help"],
+        capture_output=True,
+        env={**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"},
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr.decode("cp1252", errors="replace")
+    root = parser()
+    commands = next(a for a in root._actions if isinstance(a, argparse._SubParsersAction))
+    for command in (root, *commands.choices.values()):
+        command.format_help().encode("cp1252")
 
 
 def test_help_and_doctor_without_credentials(capsys: pytest.CaptureFixture[str]) -> None:

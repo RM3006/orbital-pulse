@@ -1,7 +1,10 @@
 version: 2
 models:
 - name: mart_booster_flight
-  description: Identifiable flown hardware, deduplicated before reuse and supported turnaround.
+  description: |
+    {{ doc("booster_reuse_share") }}
+
+    {{ doc("booster_turnaround") }}
   data_tests:
   - unique_combination_of_columns:
       arguments:
@@ -18,10 +21,16 @@ models:
     data_tests:
     - not_null
   - name: reuse_known_count
+    description: 1 when reuse is known for this booster flight, otherwise 0. The reuse-share denominator.
     data_tests:
     - not_null
+  - name: reused_flight_count
+    description: 1 when reuse is known and the source marks the flight as reused.
+  - name: turnaround_days
+    description: Days since the previous flight, filled only when turnaround_supported is true.
 - name: mart_landing
-  description: One recorded landing, with separate attempt, known outcome and success counts.
+  description: |
+    {{ doc("landing_success_share") }}
   data_tests:
   - unique_combination_of_columns:
       arguments:
@@ -37,7 +46,11 @@ models:
     data_tests:
     - not_null
 - name: mart_site_cadence
-  description: One orbital attempt and its previous observed site attempt; gaps retain coverage limits.
+  description: |
+    One row per snapshot and orbital attempt, with the previous observed attempt at the same
+    site. Attempts with an unknown site are kept.
+
+    {{ doc("site_cadence_gap") }}
   data_tests:
   - unique_combination_of_columns:
       arguments:
@@ -53,7 +66,11 @@ models:
     data_tests:
     - not_null
 - name: mart_schedule_movement
-  description: Comparable fine-precision schedule movement; refinements and coarse intervals stay distinct.
+  description: |
+    One row per snapshot and observation_event_key, including events that did not change the
+    schedule.
+
+    {{ doc("schedule_movement") }}
   columns:
   - name: input_snapshot_id
     data_tests:
@@ -74,8 +91,20 @@ models:
           - coarse_precision
           - comparable
 - name: mart_data_coverage
-  description: Independent snapshot coverage and source/observation freshness fields.
+  description: |
+    One row per snapshot with independent coverage counts. It is not a quality score.
+    attempts_with_stage_field_supplied counts attempts whose response contained the stage
+    field, even when empty. attempts_with_recorded_stage_flights counts distinct attempts
+    with actual stage rows. Neither proves that hardware history is complete.
+
+    {{ doc("freshness") }}
   columns:
+  - name: history_complete
+    description: True only when every acquisition plan was complete with no unresolved conflict.
+  - name: unknown_scope_records
+    description: Current records with a missing or unknown mission orbit.
+  - name: unsupported_upcoming_precision_records
+    description: Not-yet-launched records whose NET precision is unsupported.
   - name: input_snapshot_id
     data_tests:
     - not_null

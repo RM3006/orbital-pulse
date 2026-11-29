@@ -1,67 +1,116 @@
-# Sources and local contracts
+# Data sources
 
-The dated observations below preserve Step 0–1 evidence. Step 2 current-state/precision semantics are implemented and summarized after the per-run grain table; see [architecture](../ARCHITECTURE.md) and [Step 2 verification](step2_verification.json) for current capability and extraction limits.
+Where the data comes from, how it is requested and what it cannot show. Table grains and
+metric definitions live in dbt: [source tables](../models/staging/sources.yml) and
+[metric definitions](../models/marts/docs.md).
 
-Primary source: [Launch Library 2](https://thespacedevs.com/llapi), by The Space Devs, a community-maintained database. Production base `https://ll.thespacedevs.com/2.3.0/`. [OpenAPI schema](https://ll.thespacedevs.com/2.3.0/json), [FAQ](https://github.com/TheSpaceDevs/Tutorials/blob/main/faqs/faq_LL2.md), [terms](https://github.com/TheSpaceDevs/Tutorials/blob/main/faqs/faq_TSD.md#terms-of-use). Terms permit derived uses, discourage forwarding unchanged data, disclaim perfect accuracy and encourage attribution. Keep code and source-data licensing separate. Image licenses do not follow automatically from API access.
+## Launch Library 2
 
-Verified 2026-11-01, 16:52:28–16:52:44 UTC, using eight bounded GETs in scripts/verify_source.py (no retries). Public query/response checksums and timestamps are committed in source_verification.json; unchanged bodies are local in ignored data/source-spike. Do not rerun the probe casually: it consumes shared quota. LL2's [current API documentation](https://ll.thespacedevs.com/docs) states a 15-calls/hour limit for unauthenticated requests and documents `/api-throttle` for usage statistics. The local client independently enforces a shared rolling cap of 15/hour. Schema/docs are also conservatively counted in the local probe budget.
+The only source in release 1 is [Launch Library 2](https://thespacedevs.com/llapi) (LL2), a
+community-maintained database by The Space Devs.
 
-Observed, not completeness claims:
+- Production base: `https://ll.thespacedevs.com/2.3.0/`. The development host is not used.
+- References: [OpenAPI schema](https://ll.thespacedevs.com/2.3.0/json),
+  [FAQ](https://github.com/TheSpaceDevs/Tutorials/blob/main/faqs/faq_LL2.md) and
+  [terms](https://github.com/TheSpaceDevs/Tutorials/blob/main/faqs/faq_TSD.md#terms-of-use).
+- The terms allow derived uses, discourage passing on unchanged data, disclaim accuracy and
+  encourage attribution. Recheck them before changing how data is published.
+- Code and source data are licensed separately. API access gives no image licence, and
+  images are not downloaded or displayed.
+- On 2026-11-01 the documentation stated 15 requests per hour without authentication, and
+  the FAQ allows at most 100 results per request. The client enforces its own rolling limit
+  of 15 per hour. No token is used.
 
-- Historical query, normal mode, include_suborbital=false: reported 7,427 records; first two were Sputnik 1 (1957-10-04) and Sputnik 2 (1957-11-03). This is a point-in-time source count, never a test invariant.
-- Three recent detailed records: two Falcon 9 flights and one GSLV Mk II. Latest sampled NET 2026-10-31T04:04:34Z; source update 05:09:34Z. No separate actual-liftoff field was established; keep the name NET even for historical records.
-- Same Falcon record in normal mode has no rocket.launcher_stage or rocket.payloads fields. Detailed mode supplies both; 2/3 recent records had stage entries. That measures returned sample coverage, not completeness of booster histories.
-- B1093: source flight number 18, reused=true, previous flight 2026-09-20T01:47:00Z, successful attempted landing; source interval P41DT2H17M34S agrees with the two timestamps. These are source observations, not independent audits.
-- All three detailed recent rocket.payloads arrays were empty, including Starlink Group 15-18 whose mission description names satellites. Empty structured arrays mean zero returned entries and unknown real payload coverage.
-- Filtered upcoming query (2026-11-01 through 2027-01-30) reported 106 records; first ten included second/minute/hour/day precision. Filtering last_updated >= 2099 returned zero; schema advertises both last_updated bounds and NET bounds. This establishes basic filter behavior, not a complete incremental sync protocol.
-- Responses have count/next/previous/results; pagination uses same-host offset URLs. Shapes/unknown fields are retained in raw. No per-launch detail calls are needed.
+## What is requested
 
-Status vocabulary was read live and retained in tests/fixtures/ll2_statuses.json:
-
-| ID | Source label | Local treatment |
+| Query | Endpoint | Orbital filter |
 |---|---|---|
-| 1, 2, 5, 8 | Go / TBD / Hold / TBC | Not yet launched |
+| History and recent launches | `launches/previous/` | `include_suborbital=false` |
+| Upcoming launches | `launches/upcoming/` | `include_suborbital=false` |
+| Corrections by source update time | `launches/previous/` | `include_suborbital=true`, bounded windows only |
+
+All queries use `mode=detailed`. Normal mode omits booster flights and structured payloads.
+Pages follow same-host offset links, so no request per launch is needed. How the windows are
+planned is described in [Architecture](../ARCHITECTURE.md#2-frozen-plans).
+
+## Source status values
+
+| Source ID | Source label | Treatment |
+|---|---|---|
+| 1, 2, 5, 8 | Go, TBD, Hold, TBC | Not yet launched |
 | 3 | Launch Successful | Success |
 | 4 | Launch Failure | Failure |
 | 7 | Partial Failure | Partial failure |
-| 6, 9 | In Flight / Payload Deployed | Launched, outcome unresolved |
-| Other | Unknown | Flag and fail quality; never success |
+| 6, 9 | In Flight, Payload Deployed | Launched; outcome unresolved |
+| Any other | | Unknown; the run fails its quality check |
 
-Scope requires the source query's include_suborbital=false AND a supplied mission orbit that is not suborbital/unknown. A confirmed launched status and nonfuture NET are also required for fact_launch_attempt. Missing orbit is retained as unknown scope and excluded pending review; this can conservatively undercount legitimate attempts. A source orbital counter is not a qualification test; upcoming records also contain those counters. Failure is not excluded merely for failing to reach orbit.
+A launched status with a missing launch time, or one later than the observation, also fails
+the quality check.
 
-The installed CLI subsequently fetched a complete 1957 query (3 records, including a failure) and the complete source-NET-bounded upcoming window (106 records across two accepted pages). The first 100-record attempt timed out; its retry consumed the second request and checkpointed at offset=100. A one-request resume fetched the remaining six. This validates request-budget and replay behavior with real data, not stable-snapshot completeness. Of those 106 records, 19 have unknown orbital scope, including three HASTE records with mission=null. [Rocket Lab identifies HASTE as suborbital](https://rocketlabcorp.com/launch/haste/); no name-based override is applied. The remaining 87 have source-supported non-suborbital orbits, still not completed launch attempts.
+## Date precision
 
-Upcoming precision distribution in the Step 1 run: Minute 5, Hour 9, Day 6, Month 10, Quarter 4: 13, Year Half 2: 1, Year 62. Month/quarter/year placeholders often use the period's last date (for example 2026-12-31). A NET bound selects that placeholder, not the full possible launch interval. Step 2 now uses a wider acquisition envelope and locally evaluates supported interval overlap; unknown precision remains coverage and prevents a completeness claim.
+LL2 calls the launch time **NET**. No separate actual-liftoff time was found, so the name is
+kept even for past launches. A precision ID is accepted only when its name matches:
 
-Probe timestamp caveat: the one-time script recorded request-start timestamps under observed_at_utc. Operational acquisition was updated to stamp response receipt; early bootstrap run envelopes retain their originally captured times without retrospective fabrication.
-
-| Parquet table | Grain / unique key |
+| Precision ID | Interval |
 |---|---|
-| launch_record_current | One latest source record per launch_id within this run; includes upcoming |
-| fact_launch_attempt | Qualifying launched orbital subset; launch_id |
-| launch_observation | One distinct semantic launch-record hash within run; launch_id + record_hash; excludes media, counters and update-time-only changes |
-| dim_provider | One provider_id; type and list of current source countries |
-| dim_vehicle_configuration | One configuration_id (variant) |
-| dim_vehicle_family | One family_id; known parent and field-presence flag |
-| bridge_configuration_family | configuration_id + family_id; multiple families must not multiply attempts |
-| dim_launch_site | One site_id (location); coordinates and current geographic country |
-| dim_pad | One pad_id, linked to site_id; independent coordinates |
-| stage_flight | launch_id + stage_flight_id; source hardware, flight number, reuse and optional landing fields |
+| 0, 1, 2, 5 | Second, minute, hour, day |
+| 7 | Month |
+| 11 | Quarter |
+| 13 | Half year |
+| 14 | Year |
 
-Typed UTC timestamps remain distinct for NET, source update, observation and source launch windows. Precision ID/name remains nullable; absent precision is not assumed second precision. Future times are schedules, not completed events. Source country metadata is current, not historical state attribution. Missing hardware/landing fields stay null; no reuse or landing denominator is inferred from an empty list. No payload table or public total is produced.
+Intervals are half-open: they include the start and exclude the end. For coarse dates, NET
+is often a placeholder such as the last day of the period, so a query on NET alone does not
+select the whole window. Missing or unsupported precision stays unknown.
 
-The table above describes per-run normalization. Persistent exports use `launch_record_current` at one accepted current row per `launch_id` across runs. `launch_observation` contains accepted transitions, including returns to earlier content, with separate sightings/versions in SQLite. Each event exports its own raw-backed NET, precision and interval; its per-launch sequence derives from source-update time, observation time, acquisition ID and record ordinal, not a SQLite global row number. `fact_upcoming_schedule` has at most one row per launch per frozen horizon, selected by supported precision overlap. Launch counts are not multiplied by stage/family joins.
+## Missing values and coverage
 
-The legacy normalized `stage_detail_available` boolean means the response supplied `rocket.launcher_stage`; an empty/null array can still set it true. Reporting names that coverage as `attempts_with_stage_field_supplied` and separately counts `attempts_with_recorded_stage_flights` from actual stage associations of qualifying orbital attempts. An association count is not a launch count, and neither field presence nor recorded entries proves complete hardware history.
+- Raw responses keep every field the source sends, including unknown ones.
+- An empty payload list means zero returned entries. It does not show how many payloads
+  flew; some missions name satellites in their description while the list is empty.
+- A supplied booster field can be an empty list. Neither the field nor the recorded rows
+  show that hardware history is complete.
+- Missing hardware and landing fields stay null. Nothing is inferred from an empty list.
+- Provider and site countries are the source's current values, not historical ones.
+- A missing or unknown mission orbit means unknown scope. In one saved upcoming window,
+  three HASTE flights had no mission although the orbital filter was on;
+  [Rocket Lab describes HASTE as suborbital](https://rocketlabcorp.com/launch/haste/). No
+  correction is made from names.
+- A finished query shows that the query finished, not that LL2 or the world is complete.
+  Offset pagination can change while it is read.
 
-The fixture is a documented, reduced six-record public subset. It can reproduce normalization offline; it cannot establish representative reliability or full extraction coverage. Synthetic edge cases exist only in tests.
+## Provenance and storage
 
-Future sources: GCAT for reviewed identifier crosswalks and measured payload coverage (CC BY 4.0); CelesTrak only for a defined orbital extension; account-gated ESA DISCOS only after terms/access validation. None is downloaded or required in Step 1.
+| Layer | What is kept |
+|---|---|
+| Raw run | Gzipped response bytes, SHA-256 of the original bytes, query, request and receipt times, HTTP status, pagination and run status |
+| State | Current record, every accepted change, sightings, conflicts and plan windows |
+| Export | Parquet tables, a quality report and checksums |
+| BigQuery archive | One row per HTTP response, with the exact bytes, checksum and request details. Network failures with no response are not archived |
 
-## Bulk-history alternative investigated — 2026-11-08
+Offline imports are marked as such. They enter rebuilt state only when named explicitly.
 
-The user asked about a one-time bulk history load followed by weekly API updates. LL2's [official FAQ](https://github.com/TheSpaceDevs/Tutorials/blob/main/faqs/faq_LL2.md) confirms 15 unauthenticated calls/hour/IP and at most 100 results/request; no public full-database download was identified in the reviewed official documentation. Its development API has a limited, stale dataset and is not a production backfill alternative. The current history plan already uses 100-record pages; its annual windows and second verification passes are project choices that add requests. Ongoing refresh plans instead query recent launches, upcoming intervals and source-update corrections since the last accepted watermark, with overlap; they do not routinely rescan all historical years.
+## Dated evidence
 
-GCAT publishes a [full launch TSV](https://planet4589.org/space/gcat/tsv/launch/launch.tsv), [launch archives and supporting tables](https://planet4589.org/space/gcat/web/launch/index.html), and [CC BY 4.0 reuse terms](https://planet4589.org/space/gcat/index.html). A research-only GET downloaded 13,815,558 bytes: 76,024 records, 33 columns and 76,024 unique Launch_Tag values. The file header records an update on 2026-11-07; this is not a guarantee of coverage through 2026-11-08. These records span orbital, deep-space, suborbital and other categories, not 76,024 orbital attempts. Raw bytes, SHA-256, response metadata and parsing diagnostics are retained in ignored `data/source-spike/gcat-bulk-2026-11-08/`. Zero LL2 data requests were made for this investigation.
+These files are records from particular dates, not current totals or test expectations.
 
-GCAT is a concrete free bulk alternative, not a compatible LL2 dump. Launch_Tag differs from the LL2 UUID, and launch codes, provider identifiers, date precision and outcome definitions need reviewed mappings; the launch TSV alone does not establish coverage for the existing booster/landing or upcoming-schedule contracts. Its payload-oriented LaunchLog must not be counted at launch grain. Bringing GCAT forward as the release 1 historical source would require an explicit source decision, overlap comparisons and substantive mapping tests. No GCAT record has been merged into accepted LL2 state or reporting; LL2 remains the selected release 1 source.
+| File | Content |
+|---|---|
+| [source_verification.json](source_verification.json) | First live check of LL2 on 2026-11-01 |
+| [history_fixture_provenance.json](history_fixture_provenance.json) | The saved 1957 page used as a test fixture |
+| [upcoming_verification.json](upcoming_verification.json) | A saved upcoming window |
+| [step2_verification.json](step2_verification.json) | History and refresh checks |
+
+`scripts/verify_source.py` produced the first check. Do not run it again casually: it calls
+the live API outside the shared request ledger.
+
+## Possible later sources
+
+| Source | Use | Notes |
+|---|---|---|
+| [GCAT](https://planet4589.org/space/gcat/index.html) | Release 2: identifier matching and measured payload coverage | CC BY 4.0. Its [launch file](https://planet4589.org/space/gcat/tsv/launch/launch.tsv) was downloaded once for research on 2026-11-08 (76,024 records across several launch categories). It uses other identifiers and definitions, and none of it has been merged |
+| CelesTrak | A defined orbital question | Not used |
+| ESA DISCOS | A defined question | Needs account access and a terms check; not used |
+
+Test data provenance is in [tests/fixtures/README.md](../tests/fixtures/README.md).
