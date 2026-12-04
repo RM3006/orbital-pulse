@@ -1,6 +1,6 @@
 # Roadmap
 
-Last updated: 2026-11-29.
+Last updated: 2026-12-04.
 
 This is the only place for current status and next actions. Earlier dated run reports are in
 Git history: `git show dcf762f:ROADMAP.md`.
@@ -13,7 +13,7 @@ Git history: `git show dcf762f:ROADMAP.md`.
 | 1 | Local pipeline, tests and CI | Complete |
 | 2 | Full history and observed changes | Complete. Backfill 1957–2026 and full raw replay audit passed |
 | 3 | BigQuery warehouse and safe reporting releases | Complete. A production release is active |
-| 4 | Operating schedule | Not running. Local tasks are disabled; no hosted collection |
+| 4 | Operating schedule | In progress. The cloud pipeline is deployed with a weekly schedule (Sunday 04:00 Paris time), failure alerts and a budget alert, and published a release on 2026-12-02. It is complete once the first scheduled refresh, on 13 December, runs cleanly in one execution |
 | 5 | Dashboard and portfolio | App is public. Longer operating checks are open |
 | 6 | Satellite and spacecraft detail (release 2) | Planned |
 
@@ -29,41 +29,59 @@ earlier records and not checked again against the live service.
 
 | Item | State | Basis |
 |---|---|---|
-| Accepted local data | Revision 220: 7,686 current launch records, 7,739 observation events, no conflicts | Checked 2026-11-29, local files |
-| Latest local export | 6,908 orbital attempts and 178 upcoming entries | Checked 2026-11-29, local files |
-| Data cut | Last complete source refresh on 2026-11-14. No data has been refreshed since | Checked 2026-11-29, local files |
-| Production release | `sla-release-v1-46fb47e6c45d91744562b749`, published 2026-11-15 from revision 220 with 108 dbt tests | Recorded, local run files; BigQuery not queried |
-| Deployed code | Render reported a successful deployment of `80df541`, then the head of `main`. The app shows no code version | Checked 2026-11-29, GitHub deployment records |
-| Public app | Healthy. Overview and Upcoming & coverage loaded the 14 November data with 6,908 orbital attempts; the other three pages were not opened | Checked 2026-11-29 |
-| Cloud Scheduler health job | In local Terraform state on 2026-11-28; first automatic run succeeded on 2026-11-23 | Recorded; live job not queried |
-| GitHub keep-alive | Disabled by repository variable, so scheduled runs skip | Checked 2026-11-29 |
-| Windows tasks `OrbitalPulse-LL2` and `OrbitalPulse-Warehouse` | Disabled, and they point to an old project folder that no longer exists | Checked 2026-11-29 |
-| Local worker | Waiting for its weekly refresh; the due date of 2026-11-21 passed while disabled | Checked 2026-11-29, local files |
-| Cloud Run job | On 2026-11-28, local Terraform state pointed to the image tagged 2026-11-11 20:14, built before the test that exposed the ignored one-request limit. The code is fixed | Recorded; live job not queried. **Do not run it** |
-| Raw-response archive | 322 rows after the 2026-11-14 refresh | Recorded |
-| Local checks | Ruff, Pyright and 160 offline tests, including `dbt parse`, pass; 3 cloud or live tests are excluded. Terraform files did not change, and their 8 mock tests passed | Checked 2026-11-29 |
+| Billing | Paid account, upgraded 2026-11-30. Billing is enabled and this is the only linked project. The console's paid-account label was not seen | Upgrade reported by the owner; billing link checked 2026-11-30 |
+| Budget alert | "€5 Monthly Budget Alert" exists: €5 a month for the whole billing account, emails at 50%, 90%, 100% and 150% of actual spend, to the billing administrators by default. Delivery was not tested. It was imported into Terraform (`budget.tf`) on 2026-12-03, and a plan showed no changes | Read through the Billing Budget API 2026-12-02 |
+| Failure alert | Applied: an email channel, an execution-failed policy and a scheduler-error policy. A deliberate failure on 2026-12-03 (20:50 UTC) opened the execution-failed incident at 20:55 UTC. The owner confirmed that the email arrived. The scheduler-error policy is untested | Run and checked 2026-12-03 |
+| BigQuery use | 0.60 GiB stored on 2026-11-30. On 2026-12-02 the project's queries billed 2.26 GiB, including both cloud runs and today's checks; November billed about 49 GiB | Checked 2026-12-02 |
+| BigQuery daily query limit | 31,457 MiB (0.03 TiB) per project per day. Applied through Terraform (`quota.tf`) on 2026-12-02 and read back in both Google views | Checked 2026-12-02 |
+| Cloud pipeline | Deployed with Terraform on 2026-12-02: job `sla-pipeline` (1 CPU, 4 GiB, 1-hour limit, no retries, publication on), the state dataset and the worker identity's access. The old job `sla-ll2-worker` was removed. The weekly schedule, Sunday 04:00 Paris time, is applied and enabled | Checked 2026-12-03 |
+| First cloud runs | Execution 1 made 7 live API requests, archived them and saved the state, then stopped: the seed copy lacked every raw `manifest.json`, because my copy command skipped files by name. The state was repaired from the backup. Execution 2 finished the refresh, loaded 11 tables, ran dbt (108 tests passed), validated, retained and published in 6 minutes. The whole chain has not yet run in one clean execution | Run and checked 2026-12-02 |
+| Production release | `sla-release-v1-dd2b69fcfbceebea1b9b9c40`, published 2026-12-02 21:24 UTC from a refresh at 21:10 UTC, validated, 108 dbt tests. Five releases are retained, including `...6cdbd68b...`; a rollback has not been tried | Checked 2026-12-02 |
+| Data cut | Refreshed in the cloud on 2026-12-02. The next refresh is due 2026-12-09 09:19 UTC, and the first scheduled run after that is Sunday 13 December at 04:00 Paris time | Due date recorded from the 2026-12-02 run; schedule checked 2026-12-03 |
+| Public app | Shows "Data as of 2 Dec 2026", 281 attempts so far in 2026, compared through 1 December. The reload button works | Checked 2026-12-02 |
+| Saved state and archive | Hosted state is unowned at completed slot 0, with two saved copies of about 88 MiB. The raw-response archive has 336 rows, 7 from the cloud run | Checked 2026-12-02 |
+| Local data and backup | Local data is at revision 223, schema 4, and now behind the cloud: keep it as a spare. `data/backups/2026-12-02-before-cloud/` holds 879 MiB; its files and database match the source (checked 2026-12-02) | Checked 2026-12-02 |
+| Pipeline image | The job runs `ll2-worker:pipeline-20261202-2310` (256 MB), built from the current code, including the pre-seed check and the failure reason in the log. It was built from uncommitted code, so it records no commit. It is the only image stored. The older one was deleted on 2026-12-03; Google still reported 468 MB right after, and clears deleted layers daily | Checked 2026-12-03 |
+| Cloud Scheduler | Two jobs: the dashboard health request and the weekly pipeline run | Checked 2026-12-03 |
+| GitHub | Pull request #9 (`feat/cloud-pipeline`, two commits) carries the validator fix and all the cloud pipeline work. Its six checks, Linux, Windows and Terraform for the push and for the pull request, passed on 2026-12-04 | Checked 2026-12-04 |
+| CI Terraform job | In `ci.yml`: format, validation and 18 mocked tests on Linux, with no settings file or credentials. Every step passed on GitHub in pull request #9, and in a clean local copy | Checked 2026-12-04 |
+| Windows tasks `OrbitalPulse-LL2` and `OrbitalPulse-Warehouse` | Disabled. The cloud job replaces them | Checked 2026-11-30 |
+| Local checks | Ruff, Pyright and 188 offline tests pass; 3 cloud or live tests are excluded. Terraform format, validation and 18 mocked tests pass, with the operator's settings file present | Checked 2026-12-04 |
 | AI safety rules | Reading a dummy secret file was refused. Approval prompts appeared for a push and a merge; other "ask first" rules were not tried one by one | Secret block checked 2026-11-28; prompts confirmed by the owner 2026-11-29 |
 
-The upcoming view was frozen on 2026-11-14 and covers 90 days from that date. It becomes
-less useful until a new release is published.
+The upcoming view covers 90 days from the data cut. It becomes less useful until a new
+release is published.
 
 ## Next actions
 
+### Schedule and release
+
+Each cloud step needs approval.
+
+1. The scheduled run on Sunday 6 December finds no refresh due. It will most likely rebuild
+   and republish the same data once, because the job's code changed after the last release
+   was built. The first scheduled refresh is Sunday 13 December, 11 days after the last.
+   Step 4 closes when that run completes cleanly in one execution.
+2. After the work is on `main`, rebuild the image so that it records its commit, then deploy
+   it by changing `worker_image_uri` in the ignored settings file and applying.
+3. Back up the local Terraform state.
+4. Try a release rollback once.
+
+### Open risks
+
+- Cloud Run uses shared outgoing addresses. Launch Library 2 may count other users'
+  requests against the same hourly allowance. The worker waits when it is throttled.
+- The failure alert emails about five minutes after a failed execution. It cannot notice
+  a week in which nothing logged anything, and its scheduler-error half is untested.
+- The daily query limit is approximate and covers BigQuery queries only. The hosted reader
+  key can still use it up, which would stop dashboard data loads until it resets.
+
 ### Operations
 
-1. Decide whether to restart data refreshes. If yes, first replace the old Windows task
-   registrations ([how](docs/operations.md#fix-the-old-windows-task-registrations)).
+1. Check the paid-account label.
 2. Observe the hosted app: the health job over 24 hours or more, memory use, restarts and
    renewal of the reader's access token.
-3. Before any further Cloud Run run, build and deploy an image with the request-limit fix.
-4. Back up the local Terraform state.
-5. Before the Google Cloud Free Trial ends, decide how billing continues while staying
-   within the free allowances.
-
-### Hosted data collection (not approved)
-
-It needs durable state and checkpoints, handling of a request whose result is unknown, a
-check of network transfer cost and a billing decision.
+3. Try the scheduler-error alert once, with a deliberate fake error line (not done).
 
 ### AI setup
 
@@ -72,9 +90,8 @@ check of network transfer cost and a billing decision.
 
 ### Next release publication
 
-The metric definitions moved into dbt on 2026-11-28, which changes the transformation code
-hash. The next warehouse run will treat the inputs as changed and build a new candidate,
-even if the source data is the same.
+This work changes the transformation code hash, so the next warehouse run builds a new
+candidate even if the source data is the same.
 
 ### Step 6
 
@@ -90,6 +107,7 @@ CelesTrak or ESA DISCOS only for a defined question.
   current total is unaffected. Decide whether this is intended.
 - Dashboard launch names come from a snapshot source table instead of a retained release
   relation.
-- Old per-snapshot source tables are never deleted; watch BigQuery storage.
+- Old per-snapshot source tables are never deleted; watch BigQuery storage. At about
+  31 MiB per weekly refresh, the 10 GiB allowance would last several years.
 
 The earlier private Data Studio reports are prototypes and are not part of the product.

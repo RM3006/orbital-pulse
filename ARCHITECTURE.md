@@ -8,26 +8,36 @@ are in [docs/operations.md](docs/operations.md).
 
 ```mermaid
 flowchart TB
-    subgraph Local["Operator PC"]
-        LL2[Launch Library 2] --> Client[Bounded Python client]
+    Schedule[Cloud Scheduler, weekly] --> Job
+    subgraph Job["Cloud Run job: one execution"]
+        Restore[Restore saved state] --> Client[Bounded Python client]
+        LL2[Launch Library 2] --> Client
         Client --> Raw[Gzipped raw JSON, manifests, checksums]
         Raw --> State[SQLite state and observation history]
         State --> Export[Parquet generation and quality report]
         Export --> Snapshot[Content-addressed input snapshot]
-        Chain[Dagster warehouse job]
+        Snapshot --> Chain[Dagster warehouse job]
+        State --> Save[Save state]
     end
     subgraph BigQuery
+        Saved[Saved worker state]
         Archive[Raw-response archive]
         Source[Source tables per snapshot]
         Scratch[Candidate dbt models in scratch]
         Retained[Retained rows per release]
         Pointer[Active-release pointer and views]
     end
-    Raw -. optional .-> Archive
-    Snapshot --> Chain --> Source --> Scratch --> Retained --> Pointer
+    Saved --> Restore
+    Save --> Saved
+    Raw -. each response .-> Archive
+    Chain --> Source --> Scratch --> Retained --> Pointer
     Pointer --> App[Dash app on Render]
     Ping[Cloud Scheduler health ping] --> App
+    Job -. failure .-> Alert[Email alert from Cloud Monitoring]
 ```
+
+The operator PC runs the same code for checks, the offline demo and backups. The cloud holds
+the live worker state.
 
 ## Components
 
@@ -40,8 +50,9 @@ flowchart TB
 | State (SQLite) | Current records, history, plans and conflicts | `storage/state.py` |
 | Exports and snapshots | Parquet generations and pinned warehouse inputs | `storage/exports.py`, `storage/snapshots.py` |
 | Warehouse | Loads, builds, checks, publishes and rolls back | `warehouse/` |
-| Local worker | Backfill first, then weekly refreshes | `worker.py`, `scripts/worker.ps1` |
-| Hosted-worker test | One bounded tick with a BigQuery checkpoint | `cloud_worker.py`, `Dockerfile.worker` |
+| Worker | Backfill first, then weekly refreshes, in bounded ticks | `worker.py` |
+| Cloud pipeline job | Restores saved state, collects, publishes a changed release, saves state | `cloud_pipeline.py`, `warehouse/worker_checkpoint.py`, `warehouse/guards.py`, `Dockerfile.worker` |
+| Local backups | A verified copy of the data folder | `scripts/backup_data.py` |
 | dbt Core | Models, tests and metric definitions | `models/` |
 | Dashboard (Plotly Dash) | Reads one validated release | `app/` |
 | Terraform | Datasets, identities, access and cloud resources | `infra/terraform/` |
@@ -55,7 +66,8 @@ Paths without a folder prefix are under `pipelines/launch_atlas/`.
 - Only the HTTPS production API, version 2.3.0, is accepted. Request and pagination URLs
   are checked against allowed paths and parameters. Redirects are not followed.
 - Each invocation allows 1 to 8 requests, including retries. A rolling ledger in
-  `quota.json` allows 15 per hour across callers that share the data folder.
+  `quota.json` allows 15 per hour across callers that share the data folder. The saved
+  worker state carries the ledger from one cloud run to the next.
 - Each response body is saved before parsing, gzipped, with a SHA-256 of the original
   bytes. A run manifest records every attempt, its timing and its status.
 - `429` stores the wait time and pauses. `500`, `502`, `503` and `504` get at most three
@@ -85,6 +97,9 @@ A complete, validated run is applied to SQLite in one transaction, and only once
   content is a new event.
 - An older source update is ignored as stale. Two different contents with the same update
   time are recorded as a conflict, never silently chosen. Conflicts block publication.
+- The database keeps each accepted record text once, compressed (schema 5). An unchanged or
+  stale sighting keeps its content hash and raw page reference, and the current record is
+  read from its latest event.
 - `rebuild-state` recreates state offline from complete raw runs into an empty folder.
 
 ### 4. Exports and input snapshots
@@ -95,6 +110,10 @@ A complete, validated run is applied to SQLite in one transaction, and only once
   a hash of that content, including a hash of the transformation code and the Git commit.
 - The code hash covers `pyproject.toml`, `uv.lock` and the Python, SQL, YAML, Jinja and
   Markdown files under `pipelines/launch_atlas/` and `models/`.
+- A container has no Git checkout. The image build records the commit only when the working
+  tree had no uncommitted changes, and records none otherwise.
+- A restored worker carries only the active export. A snapshot whose export generation is
+  missing is re-pointed at the one present, because the content is identical.
 
 ### 5. Warehouse build and publication
 
@@ -132,7 +151,34 @@ The integrated runner caps each query at 100 MB. The standalone dbt profile defa
 `ll2_raw_response_pages` stores one row per HTTP response, with the exact body as `BYTES`,
 its hash and request details. Loads use one fixed job ID per response, so repeating them is
 safe, and they never create the table. The archive does not replace local raw files, local
-state or the Parquet load that dbt reads.
+state or the Parquet load that dbt reads. The cloud job archives every response it receives.
+
+### 7. Cloud pipeline run
+
+Cloud Scheduler starts the `sla-pipeline` Cloud Run job once a week. One execution:
+
+1. **Claims** the saved state: one control row in the `state` dataset, held by one owner.
+2. **Restores** the latest saved bundle: the SQLite database, worker state, request ledger,
+   raw runs, snapshots and the active export. Its checksum must match.
+3. **Collects** when a refresh is due, in worker ticks of at most 8 requests, under the shared
+   limit of 15 an hour. It waits out a throttle for up to 25 minutes and stops after 6 ticks.
+   A tick that fails saves the blocked worker and its ledger, then ends the execution as failed.
+4. **Saves progress** after a complete refresh, before the warehouse step, so a crash there
+   cannot lose accepted source data.
+5. **Updates the release** when the validated inputs differ from the last ones handled. The
+   free-allowance guard comes first: the account scope must be confirmed, and the month's
+   queries and storage must leave room for the run. It then runs the warehouse chain above,
+   publishing only if the job was told to.
+6. **Commits** the new bundle, keeps it and the previous one, and deletes older bundles.
+
+After a finished refresh, the next one is due 6.5 days later, so a weekly schedule is never a
+minute early and skipped. Each distinct input is built once: a failed build is held for review
+and not repeated on the next schedule. An execution exits with an error when a person is
+needed: a held publication, a blocked worker or an unfinished refresh.
+
+Ownership has no timeout and nothing takes over from a dead run, because a source request may
+have been made and not recorded. A person releases the owner after reading the log. Saved
+state is one bundle of about 107 MiB, with limits of 256 MiB compressed and 768 MiB restored.
 
 ## Dashboard
 
@@ -158,19 +204,29 @@ Both request the read-only BigQuery scope.
 
 Terraform manages:
 
-- six BigQuery datasets: `source`, `staging`, `core`, `marts`, `reporting` and `scratch`
-  (new scratch tables expire after seven days);
+- seven BigQuery datasets: `source`, `staging`, `core`, `marts`, `reporting`, `scratch` and
+  `state` (new scratch tables expire after seven days; saved worker state has no expiry);
 - the protected, partitioned raw-response table;
-- service accounts for ingestion, transformation, the worker and image builds, with
-  dataset or repository roles, plus an optional Data Studio identity that is off by default;
+- service accounts for ingestion, transformation, the worker and image builds, with dataset or
+  repository roles, plus an optional Data Studio identity that is off by default. The worker
+  identity runs the whole job: it edits every dataset, creates query jobs, and reads project
+  job and table metadata to check the free allowances;
 - the two dashboard readers, each with query access and read access to `reporting` and
   `source` only;
-- an image repository and, when an image is supplied, a one-task Cloud Run job;
-- optionally, one Cloud Scheduler job that requests `/healthz` every five minutes;
+- an image repository and, when an image is supplied, the one-task Cloud Run job
+  (1 CPU, 4 GiB, a one-hour limit, no retries);
+- optionally, one Cloud Scheduler job that requests `/healthz` every five minutes, and one
+  that starts the pipeline job on Sundays at 04:00 Paris time, with an identity that may only
+  start that job;
+- the project-wide BigQuery daily query limit (0.03 TiB), as a quota preference;
+- optionally, an email channel with two alert policies, one for a failed execution and one for
+  a scheduler error, and the monthly budget alert, which is adopted by import;
 - the Google APIs these need.
 
-The readers, the health job and the Cloud Run job exist only when their variables are set.
-See the [Terraform warning](docs/operations.md#terraform) before applying anything.
+The readers, the health job, the Cloud Run job, the schedule, the alerts and the budget exist
+only when their variables are set. The operator's values, including an email address and the
+billing account, live in ignored `.auto.tfvars.json` files, never in Git. See the
+[Terraform warning](docs/operations.md#terraform) before applying anything.
 
 The integrated runner builds all dbt candidates in `scratch`. The `staging`, `core` and
 `marts` datasets are used only by a standalone dbt run. dbt owns analytical tables and
@@ -182,34 +238,44 @@ Terraform state is a local, ignored file.
 | Piece | Design |
 |---|---|
 | Render free web service | Built from `render.yaml`; deploys automatically when checks pass |
-| Cloud Scheduler | Public health request only; no data work |
-| GitHub Actions `ci.yml` | Ruff, Pyright, offline tests (including `dbt parse`), CLI check and wheel build on Linux and Windows, without cloud credentials |
+| Cloud Scheduler | A public health request every five minutes, and the weekly start of the pipeline job |
+| Cloud Run job | The whole path from the API call to publication, once a week |
+| Cloud Monitoring and Cloud Billing | Email when an execution fails or the scheduler cannot start it; a monthly budget alert. Neither stops spending |
+| GitHub Actions `ci.yml` | Ruff, Pyright, offline tests (including `dbt parse`), CLI check and wheel build on Linux and Windows. A separate Linux job runs Terraform format, validation and the mocked tests in a clean checkout. No job has cloud credentials |
 | GitHub Actions `render-keepalive.yml` | Standby health request, run only when a repository variable enables it |
-| Windows tasks | Optional local schedules for the worker (every 5 minutes) and the guarded warehouse check (daily at 15:00) |
+| Windows tasks | The earlier local schedules for the worker and the guarded warehouse check, now disabled. Do not run them while the cloud holds the live state |
 
 The guarded warehouse check publishes only a new, complete snapshot. It first requires the
 free-tier scope confirmation and room under the monthly BigQuery allowances, keeping
-20 GiB of query and 1 GiB of storage in reserve.
+20 GiB of query and 1 GiB of storage in reserve. The cloud job applies the same check.
 
 ## Trade-offs
 
 | Choice | Benefit | Cost |
 |---|---|---|
-| Local SQLite and files for state | Simple, replayable, no extra service | Collection depends on one PC and its disk |
+| SQLite and files for state, saved whole to BigQuery between runs | Simple, replayable, no extra service or server | Each run restores the whole state, and size limits apply |
 | Load normalized Parquet, with a separate raw archive | dbt reads typed, checked tables | Two copies of the source data |
 | Retain every release | Safe publication and quick rollback | Storage grows with each release |
 | One source table set per snapshot | A load can never mix inputs | Nothing deletes old source tables |
 | App reads BigQuery and caches in memory | No extra database or extract | A restart reloads data; queries use the free allowance |
 | Free Render hosting with health pings | No hosting fee | No uptime guarantee; limited memory and hours |
-| Run the warehouse chain locally | No paid runner or stored cloud keys | No unattended cloud refresh |
+| One weekly Cloud Run job for the whole path | Unattended, nothing to keep alive, within the free allowances | One owner at a time: an interrupted run blocks the next until a person releases it |
+| Email alerts and a budget alert | Free, and a failure reaches the owner | They warn only; a week without a run is not noticed |
 
 ## Limitations
 
 - Offset pagination can change while it is read. Two passes and correction overlap reduce
   this risk, without proving a source snapshot or worldwide completeness.
-- The 15-per-hour ledger cannot see other users of the same public IP address.
-- The hosted-worker checkpoint is a test design: its tables expire after two hours, and a
-  run that stops before committing stays locked until reviewed. There is no durable hosted
-  state or collection schedule.
+- The 15-per-hour ledger cannot see other users of the same public IP address. Cloud Run
+  uses shared outgoing addresses, so the source may count other callers against the same
+  allowance. The worker waits when it is throttled.
+- The saved state is one bundle restored whole each run, within 256 MiB compressed and
+  768 MiB restored. A run that stops before saving stays locked until a person releases it,
+  and nothing takes over automatically.
+- The failure alerts cover an execution that fails and a scheduler that logs an error.
+  Cloud Monitoring alert windows are limited to about 25 hours, so nothing notices a week in
+  which no run happened and nothing was logged.
+- The daily BigQuery query limit is approximate and covers queries only. The budget alert
+  follows Google's cost data, which can lag.
 - The launch labels the dashboard needs still come from a snapshot source table, not from a
   retained reporting relation.

@@ -39,10 +39,14 @@ Release 1 covers launch analytics. Satellite and spacecraft detail belongs to re
 
 - Ask before publishing, provisioning, cloud writes, live API calls, pushing or changing
   Windows tasks. Approvals recorded in documents or Git history are not current permission.
-- Stay within BigQuery's free monthly allowances (1 TiB of queries, 10 GiB of storage).
-  Do not upgrade the account or use trial credit beyond them.
-- Do not run the existing Cloud Run job until an image with the request-limit fix is
-  deployed.
+- The Google Cloud billing account is paid (upgraded 2026-11-30). Stay within the free
+  monthly allowances of every service used, including BigQuery's 1 TiB of queries and
+  10 GiB of storage. Ask before anything expected to cost money.
+- A custom BigQuery limit of 0.03 TiB of queries per day is set on the project. Do not
+  raise or remove it without asking.
+- The cloud holds the live worker state (since 2026-12-02). Do not run the local worker or
+  the Windows tasks: two copies would spend the shared request allowance twice and drift
+  apart.
 - Keep reporting credentials read-only. Never log or commit secrets. Do not read
   `.env.local`, Terraform state or variable files, or credential files by any route.
 - This repository is public. Never put my name, personal email or credentials in any file,
@@ -55,6 +59,8 @@ Release 1 covers launch analytics. Satellite and spacecraft detail belongs to re
 - Any change to `pyproject.toml`, `uv.lock`, or a `.py`, `.sql`, `.yml`, `.yaml`, `.jinja`
   or `.md` file under `pipelines/launch_atlas/` or `models/` changes the snapshot code
   hash. Do not add `CLAUDE.md` files in those folders.
+- The first command that opens an older local state database converts it to schema 5,
+  one way. Back up `data/state/` first.
 - `uv sync` removes packages it was not asked for. Always pass both groups, then use
   `uv run --no-sync`.
 - Terraform optional resources default to off: a plan without their variables proposes

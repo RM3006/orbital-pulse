@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import subprocess
 import tomllib
@@ -70,6 +71,8 @@ def _code_revision(root: Path) -> dict[str, Any]:
         commit = result.stdout.strip() or None
     except (OSError, subprocess.SubprocessError):
         pass
+    # A container has no Git checkout; the image build records the commit it came from.
+    commit = commit or os.getenv("SOURCE_COMMIT") or None
     project_version = None
     pyproject = root / "pyproject.toml"
     if pyproject.is_file():
@@ -294,6 +297,13 @@ def create_input_snapshot(settings: Settings) -> dict[str, Any]:
                 or existing.get("content_sha256") != content_hash
             ):
                 raise ValueError("Existing input snapshot conflicts with its content-derived ID")
-            return {**existing, "snapshot_path": snapshot_path.relative_to(local.root).as_posix()}
+            # A restored worker carries only the active export. The same identity means
+            # the same content, so the document can then name the export that is present.
+            pinned = existing["export"]["generation_id"]
+            if (local.root / "exports" / "generations" / pinned).is_dir():
+                return {
+                    **existing,
+                    "snapshot_path": snapshot_path.relative_to(local.root).as_posix(),
+                }
         atomic_json(snapshot_path, document)
         return {**document, "snapshot_path": snapshot_path.relative_to(local.root).as_posix()}

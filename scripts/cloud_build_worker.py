@@ -6,6 +6,7 @@ import argparse
 import io
 import json
 import os
+import subprocess
 import tarfile
 import time
 from datetime import UTC, datetime
@@ -47,15 +48,47 @@ def api(session: AuthorizedSession, method: str, url: str, **kwargs: object) -> 
     return response.json() if response.content else {}
 
 
+SOURCE_SUFFIXES = {".py", ".sql", ".yml", ".yaml", ".jinja", ".md"}
+GENERATED_DIRECTORIES = {"__pycache__", "target", "logs", "dbt_packages"}
+LOCAL_DBT_FILES = {"profiles.yml", ".user.yml"}
+
+
+def source_files() -> list[Path]:
+    """The image's build inputs: an allowlist, so local data and settings never upload."""
+    files = [ROOT / "Dockerfile.worker", ROOT / "pyproject.toml", ROOT / "uv.lock"]
+    files.append(ROOT / "models" / "profiles.yml.example")
+    for folder in (ROOT / "pipelines" / "launch_atlas", ROOT / "models"):
+        files += [
+            path
+            for path in sorted(folder.rglob("*"))
+            if path.is_file()
+            and path.suffix.lower() in SOURCE_SUFFIXES
+            and path.name not in LOCAL_DBT_FILES
+            and not GENERATED_DIRECTORIES.intersection(path.relative_to(folder).parts)
+        ]
+    return files
+
+
 def source_archive() -> bytes:
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
-        for path in [ROOT / "Dockerfile.worker", ROOT / "pyproject.toml", ROOT / "uv.lock"]:
+        for path in source_files():
             archive.add(path, arcname=path.relative_to(ROOT).as_posix())
-        for path in sorted((ROOT / "pipelines" / "launch_atlas").rglob("*.py")):
-            if "__pycache__" not in path.parts:
-                archive.add(path, arcname=path.relative_to(ROOT).as_posix())
     return buffer.getvalue()
+
+
+def source_commit() -> str:
+    """The current commit, or nothing when uncommitted changes would make it untrue."""
+
+    def git(*arguments: str) -> str:
+        return subprocess.run(
+            ["git", *arguments], cwd=ROOT, capture_output=True, check=True, text=True, timeout=30
+        ).stdout.strip()
+
+    try:
+        return "" if git("status", "--porcelain") else git("rev-parse", "HEAD")
+    except (OSError, subprocess.SubprocessError):
+        return ""
 
 
 def set_bucket_reader(session: AuthorizedSession, bucket: str, service_account: str) -> None:
@@ -184,7 +217,16 @@ def main() -> int:
                     "steps": [
                         {
                             "name": "gcr.io/cloud-builders/docker",
-                            "args": ["build", "-f", "Dockerfile.worker", "-t", image, "."],
+                            "args": [
+                                "build",
+                                "-f",
+                                "Dockerfile.worker",
+                                "--build-arg",
+                                f"SOURCE_COMMIT={source_commit()}",
+                                "-t",
+                                image,
+                                ".",
+                            ],
                         }
                     ],
                     "images": [image],

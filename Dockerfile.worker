@@ -1,14 +1,37 @@
-FROM ghcr.io/astral-sh/uv:python3.12-trixie-slim
+FROM ghcr.io/astral-sh/uv:python3.12-trixie-slim AS build
 
-ENV PYTHONUNBUFFERED=1 \
-    PYTHONPATH=/app/pipelines \
-    LOCAL_DATA_DIR=/tmp/data \
-    UV_COMPILE_BYTECODE=1 \
-    UV_LINK_MODE=copy
+ENV UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=0
 
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
-RUN uv sync --locked --no-dev --group cloud-worker --no-install-project
-COPY pipelines/launch_atlas ./pipelines/launch_atlas
+# The project sets a uv cache folder inside /app; no cache may reach the image.
+RUN uv sync --locked --no-dev --group warehouse --no-install-project --no-cache
 
-CMD ["uv", "run", "--no-sync", "python", "-m", "launch_atlas.cloud_worker"]
+# Only the installed environment moves on: the final image has no uv and no downloads.
+FROM python:3.12-slim-trixie
+
+ARG SOURCE_COMMIT=""
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONPATH=/app/pipelines \
+    PATH=/app/.venv/bin:$PATH \
+    LOCAL_DATA_DIR=/tmp/data \
+    DBT_SEND_ANONYMOUS_USAGE_STATS=false \
+    SOURCE_COMMIT=$SOURCE_COMMIT
+
+WORKDIR /app
+COPY --from=build /app/.venv ./.venv
+# The snapshot code hash covers these files, so the image carries the same set.
+COPY pyproject.toml uv.lock ./
+COPY pipelines/launch_atlas ./pipelines/launch_atlas
+COPY models ./models
+
+# Fail the build, not a scheduled run, if the job cannot load or dbt cannot parse.
+RUN python -c "import launch_atlas.cloud_pipeline, launch_atlas.warehouse.orchestration, launch_atlas.warehouse.runner, dbt.adapters.bigquery" \
+    && mkdir /tmp/check \
+    && cp models/profiles.yml.example /tmp/check/profiles.yml \
+    && dbt parse --project-dir models --profiles-dir /tmp/check --target-path /tmp/check/target --log-path /tmp/check/logs --no-partial-parse --no-version-check \
+    && rm -rf /tmp/check
+
+CMD ["python", "-m", "launch_atlas.cloud_pipeline"]

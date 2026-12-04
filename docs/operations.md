@@ -20,7 +20,7 @@ PowerShell from the repository root unless stated otherwise. Design is in
 |---|---|
 | `DOWNLOADS` | Downloads packages or tools |
 | `LIVE API` | Calls Launch Library 2 and uses the shared allowance of 15 requests per hour |
-| `CLOUD READ` | Calls Google Cloud with your credentials; queries use the free allowance |
+| `CLOUD READ` | Calls Google Cloud with your credentials; queries use the free allowance. The billing account is paid, so use above an allowance is charged |
 | `CHANGES` | Changes cloud resources, GitHub, Windows or the public app. Check twice |
 | `DO NOT RUN` | Blocked until the stated condition is met |
 
@@ -40,10 +40,11 @@ Command-line help works for every command: add `--help`.
 9. [dbt](#dbt)
 10. [Terraform](#terraform)
 11. [Hosted app](#hosted-app)
-12. [Cloud Run worker test](#cloud-run-worker-test)
-13. [Git and releases of code](#git-and-releases-of-code)
-14. [Data folder](#data-folder)
-15. [Troubleshooting and recovery](#troubleshooting-and-recovery)
+12. [Cloud pipeline](#cloud-pipeline)
+13. [Billing and spending limits](#billing-and-spending-limits)
+14. [Git and releases of code](#git-and-releases-of-code)
+15. [Data folder](#data-folder)
+16. [Troubleshooting and recovery](#troubleshooting-and-recovery)
 
 ## First-time setup
 
@@ -103,7 +104,7 @@ if (-not (Test-Path .env.local)) { Copy-Item .env.example .env.local }
 | `LL2_USER_AGENT` | CLI | Identifies the application to LL2; at least 12 characters. Keep names and email addresses out of it; check this line in an older `.env.local` |
 | `LOCAL_DATA_DIR` | CLI | Data folder |
 | `GCP_PROJECT_ID`, `GCP_LOCATION` | Warehouse, worker task, scripts | Project identifier and BigQuery location; not secrets |
-| `BIGQUERY_FREE_TIER_SCOPE` | Scheduled publication, checkpoint test | Set `single-project-confirmed` only after confirming that no other project uses this BigQuery billing account |
+| `BIGQUERY_FREE_TIER_SCOPE` | Scheduled publication, cloud pipeline, checkpoint test | Set `single-project-confirmed` only after confirming that no other project uses this BigQuery billing account |
 | `DBT_TARGET_DATASET` | Standalone dbt | Default dataset |
 | `ATLAS_PROJECT_ID`, `ATLAS_READER_SERVICE_ACCOUNT` | Dashboard | Optional overrides |
 
@@ -112,9 +113,9 @@ Other variables read by the code: `ATLAS_AUTH_MODE` (`local` or `hosted`),
 `RUN_BIGQUERY_INTEGRATION` (opt-in cloud tests). The dbt project and profile read
 `DBT_SOURCE_DATASET`, `DBT_STAGING_DATASET`, `DBT_CORE_DATASET`, `DBT_MARTS_DATASET`,
 `DBT_TARGET_DATASET` and `DBT_MAXIMUM_BYTES_BILLED`; the warehouse runner sets them itself.
-`scripts/run_cloud_worker_once.py` also reads `DBT_SOURCE_DATASET` to find the dataset
-prefix. The Cloud Run container reads `CHECKPOINT_PROOF_ID`, `WORKER_MAX_REQUESTS` and
-`BIGQUERY_DATASET_PREFIX`.
+The cloud pipeline reads `GCP_PROJECT_ID`, `GCP_LOCATION`, `BIGQUERY_DATASET_PREFIX`,
+`PIPELINE_PUBLISH` (`true` to publish), `BIGQUERY_FREE_TIER_SCOPE` and `LOCAL_DATA_DIR`.
+The image records its build commit in `SOURCE_COMMIT`.
 
 **The CLI and dashboard do not load `.env.local` by themselves.**
 
@@ -391,6 +392,9 @@ uv run --no-sync python -m launch_atlas rebuild-state --output-dir data/rebuild-
 offline import, add `--include-run-id <id>` once per run.
 
 ## Local worker
+
+> Once the [cloud pipeline](#cloud-pipeline) state is seeded, **do not run the local
+> worker**. Two copies would spend the shared request allowance twice and drift apart.
 
 The worker first finishes a saved backfill plan, then refreshes weekly. Before its first
 weekly wait, it replays all raw data and compares the result. It only collects data; it
@@ -701,21 +705,35 @@ Do not add a Cloud Storage backend.
 | `enable_app_reader`, `app_reader_operator` | Off, empty | Local dashboard reader and who may impersonate it |
 | `enable_render_reader` | Off | Hosted dashboard reader |
 | `enable_render_keepalive` | Off | Cloud Scheduler health job |
-| `worker_image_uri` | Empty | Cloud Run job; empty means no job |
+| `worker_image_uri` | Empty | Cloud Run pipeline job; empty means no job |
+| `pipeline_publish` | Off | Whether the cloud pipeline publishes, or only builds candidates |
+| `bigquery_free_tier_scope` | `unknown` | `single-project-confirmed` lets the pipeline build |
+| `bigquery_daily_query_limit_mib` | `31457` | Project-wide BigQuery query limit per day, in MiB (0.03 TiB) |
+| `enable_failure_alert`, `notification_email` | Off, empty | Emails you when an execution fails or the scheduler cannot start it. The address stays out of Git |
+| `enable_budget_alert`, `billing_account_id`, `monthly_budget_eur`, `budget_alert_thresholds` | Off, empty, `5`, `[0.5, 0.9, 1.0, 1.5]` | The monthly budget alert as code; adopt the existing one by import |
+| `enable_pipeline_schedule`, `pipeline_schedule` | Off, `0 4 * * 0` | Cloud Scheduler job that starts the pipeline: once a week, Sunday 04:00 Paris time (the cron runs in the `Europe/Paris` zone, so it follows summer and winter time) |
 | `enable_data_studio_service_account` | Off | Optional Data Studio identity; needs a managed organization |
 
-On the operator PC, ignored files keep three flags set: `app-reader.auto.tfvars.json`,
-`render-reader.auto.tfvars.json` and `render-keepalive.auto.tfvars.json`. **No such file
-sets `worker_image_uri`**, so supply it. Read the current image from local state
-(**tested**):
+On the operator PC, ignored files keep the flags set: `app-reader.auto.tfvars.json`,
+`render-reader.auto.tfvars.json` and `render-keepalive.auto.tfvars.json`, and since
+2026-12-03 `pipeline.auto.tfvars.json` for the pipeline job, its schedule, the failure
+alert and the budget. A plan run without these values proposes to **delete** what they
+turn on. Change a value, such as `worker_image_uri` for a new image, by editing that file.
+
+`pipeline.auto.tfvars.json` holds your email address and billing account number, so it must
+stay out of Git; `.gitignore` covers `*.tfvars.json`. To create it, set the `TF_VAR_` values
+named in the file in one terminal, at the project root, then run this command. It was
+**tested**: it refuses to write anything, and prints what is missing, unless every value is set.
+A plan from a new terminal should then show no changes. `terraform test` also loads this
+file, so each test file fixes every setting itself; a test must never depend on it.
 
 ```powershell
-terraform -chdir=infra/terraform state show 'google_cloud_run_v2_job.worker[0]' | Select-String '\simage\s+='
+$names = 'worker_image_uri','bigquery_free_tier_scope','pipeline_publish','enable_pipeline_schedule','enable_failure_alert','notification_email','enable_budget_alert','billing_account_id'; $missing = $names | Where-Object { -not (Get-Item "Env:TF_VAR_$_" -ErrorAction SilentlyContinue) }; if ($missing) { "Not written. Missing: $($missing -join ', ')" } else { $o = [ordered]@{}; foreach ($n in $names) { $v = (Get-Item "Env:TF_VAR_$n").Value; $o[$n] = if ($v -in 'true','false') { $v -eq 'true' } else { $v } }; [System.IO.File]::WriteAllText("$PWD\infra\terraform\pipeline.auto.tfvars.json", ($o | ConvertTo-Json), (New-Object System.Text.UTF8Encoding $false)); 'Written.' }
 ```
 
-```powershell
-$env:TF_VAR_worker_image_uri = '<image-from-the-line-above>'
-```
+The image address is `europe-west1-docker.pkg.dev/<project-id>/space-launch-atlas/ll2-worker:<tag>`;
+`scripts/cloud_build_worker.py` prints it when a build ends. Run Terraform commands from
+the project root with `-chdir=infra/terraform`, or from `infra/terraform` without it.
 
 `infra/terraform/terraform.tfvars.example` shows the basic values; Terraform does not load
 it automatically.
@@ -889,43 +907,228 @@ by policy.
 5. Remove the exception and every temporary role, and confirm that key creation is blocked
    again.
 
-## Cloud Run worker test
+## Cloud pipeline
 
-> `DO NOT RUN` the existing job until a new image is deployed. The last recorded image
-> ignores the one-request limit. The code is fixed, but no newer image is recorded.
+The Cloud Run job `sla-pipeline` runs the path from the API to the dashboard. Whether it is
+deployed or scheduled is in the [Roadmap](../ROADMAP.md). Its code is tested offline; every
+cloud step below is **not run** unless it says otherwise.
 
-This is a test of a hosted worker, not a schedule. It has no durable state. All steps are
-**not run**.
+> `DO NOT RUN` the old job `sla-ll2-worker`. Its image ignores the one-request limit.
 
-1. `CHANGES` Build an image. The script uses a temporary private storage bucket for the
-   source and prints the new image address:
+Each execution:
+
+1. Takes ownership of the saved state in the `space_launch_atlas_state` dataset.
+2. Collects when a refresh is due, in worker ticks of at most 8 requests each, under the
+   shared limit of 15 requests per hour. It waits out a throttle for up to 25 minutes
+   and stops after 6 ticks. When nothing is due it makes no request.
+3. After a complete refresh, builds a candidate if the validated inputs changed, and
+   publishes it when `pipeline_publish` is on.
+4. Saves the state and releases ownership. Only the current and previous copies are kept.
+
+The schedule is once a week. After a finished refresh the next one is due 6.5 days
+later, so the weekly run never arrives a minute early and skips a week. A refresh that
+cannot finish inside the time budget ends as a failed execution and continues at the
+next run; start one by hand to continue sooner.
+
+### Build the image
+
+**Tested** on 2026-11-30. `CHANGES` The script uploads an allowlist of source files to a
+temporary private storage bucket, builds in Cloud Build, removes the bucket and prints the
+image address. The build fails if the job cannot load or dbt cannot parse. It records the
+commit only when the working tree has no uncommitted changes.
 
 ```powershell
-uv run --no-sync python scripts/cloud_build_worker.py
+uv run --no-sync python scripts/cloud_build_worker.py --env-file '<settings-file>'
 ```
 
-Options: `--env-file`, `--tag`, `--max-wait-seconds`. If the build is still running when the
-wait ends, the bucket is kept and its name is printed.
+Options: `--env-file` (default `.env.local`), `--tag`, `--max-wait-seconds`. If the build is
+still running when the wait ends, the bucket is kept and its name is printed. After a
+checked build, delete older images so that storage stays within the free 0.5 GiB. To use a
+new image, set `TF_VAR_worker_image_uri` to the printed address and apply; the job runs
+it from the next execution.
 
-2. `CHANGES` Set `TF_VAR_worker_image_uri` to the new address, then plan and apply as in
-   [Terraform](#terraform).
-3. `LIVE API` `CHANGES` Run one execution with a one-request limit. The local worker must be
-   waiting for its weekly refresh with a passed history audit. Find the job's current
-   execution count in the Cloud Run console and pass it; the script refuses to start if it
-   differs:
+### Deploy for the first time
+
+1. Back up and verify the local data. This copies files inside the ignored `data`
+   folder only; it leaves out replay audit copies and lock files, and copies the database
+   without converting it. The exit code is 0 only if every file hash and every table's
+   row count matches the source.
 
 ```powershell
-uv run --no-sync python scripts/run_cloud_worker_once.py --confirm-live-ll2 --max-requests 1 --expect-requests 1 --expected-execution-count '<current-count>'
+uv run --no-sync python scripts/backup_data.py --name 'before-cloud'
 ```
 
-Expected: `"status": "verified"` with matching raw rows and checksums. Other options:
-`--env-file`, `--job`, `--data-dir`, `--max-wait-seconds`. The run uses a copy of the local
-state and does not update your local data. After a failure, keep the temporary tables for
-review (they expire after two hours), count any requests it made against the hourly limit,
-and do not retry blindly.
+   The copy is in `data/backups/before-cloud/`, with a `MANIFEST.json` of hashes.
+
+2. `CHANGES` Set the variables, then plan and apply as in [Terraform](#terraform). Leave
+   publication and the schedule off. Expect the state dataset, new access for the worker
+   identity, the Cloud Quotas API, the daily query limit as code (`quota.tf`), and
+   `sla-ll2-worker` replaced by `sla-pipeline`. **Stop at any other deletion.** The limit
+   was first set by hand on 2026-11-30, and this creation has not been tried against that
+   existing setting. After the apply, confirm in the console (**IAM & Admin → Quotas**,
+   **Query usage per day**) that it still reads 0.03 TiB (31,457 MiB). If the apply fails
+   on it, or the value differs, stop and review before any run.
+
+```powershell
+$env:TF_VAR_worker_image_uri = '<image-address>'
+$env:TF_VAR_bigquery_free_tier_scope = 'single-project-confirmed'
+```
+
+   Confirm the scope only if no other project uses the billing account. Keep these values in
+   an ignored `.auto.tfvars.json` file, or a later plan proposes to remove the job.
+
+3. `CHANGES` Create the cloud state, once, from a **copy** of the backup. Seeding converts
+   the database it reads, so a copy keeps both the backup and your local data at their
+   old layout. It refuses to replace existing state:
+
+```powershell
+robocopy data\backups\before-cloud data\seed-work /E /XD warehouse
+```
+
+   Do not exclude files by name: every raw run has its own `manifest.json`, and the
+   copy command ignores letter case. A `MANIFEST.json` copied from the backup is harmless.
+   The seed command refuses data that lacks the raw evidence of its accepted records.
+
+```powershell
+uv run --no-sync python -m launch_atlas.cloud_pipeline seed --data-dir data\seed-work
+```
+
+   To make the refresh due at once, so that the test run calls the source, set
+   `next_action_at_utc` in `data\seed-work\worker\state.json` to the current UTC time
+   before seeding. Delete `data\seed-work` afterwards. From now on the cloud holds the
+   live state: do not run the local worker.
+
+4. `CHANGES` Run one test execution. It makes source requests (`LIVE API`) only if the
+   saved worker is due:
+
+```powershell
+gcloud run jobs execute sla-pipeline --project $env:GCP_PROJECT_ID --region europe-west1 --wait
+```
+
+   With publication off, a changed input is built and validated in `scratch` only.
+5. Review the log, memory use, run time and billed bytes.
+6. `CHANGES` Set `TF_VAR_pipeline_publish` to `true`, apply, and execute again. Then
+   [check the app](#check-the-app).
+7. `CHANGES` Set `TF_VAR_enable_pipeline_schedule` to `true` and apply. The run starts
+   every Sunday at 04:00 Paris time, and does nothing until a refresh is due. This uses one of
+   the three free Cloud Scheduler jobs; the dashboard health job uses another.
+
+### Operate and recover
+
+`CLOUD READ` Show the owner and the saved generation:
+
+```powershell
+uv run --no-sync python -m launch_atlas.cloud_pipeline status
+```
+
+A run that stops without saving keeps ownership, and later runs refuse to start. First
+confirm in the Cloud Run console that no execution is running, and read the log. Requests
+that run made may be missing from the saved ledger, so wait one hour. Then release the
+owner shown by `status` (`CHANGES`):
+
+```powershell
+uv run --no-sync python -m launch_atlas.cloud_pipeline release-owner --owner '<owner>'
+```
+
+A `blocked` worker, or a build reported as `failed` and then `held_after_failure`, is not
+retried. After fixing the cause, unblock it with an empty folder to work in (`CHANGES`):
+
+```powershell
+uv run --no-sync python -m launch_atlas.cloud_pipeline resume --data-dir '<empty-folder>' --reason 'Describe what you checked and fixed'
+```
+
+An execution ends with exit code 1, and shows as failed, when publication is `failed`,
+`held_after_failure` or `deferred`, or when the refresh is unfinished or blocked. With the
+[failure alert](#failure-alert) on, such an execution sends you an email.
 
 `scripts/verify_source.py` is the one-time first source check. **Do not run it again**: it
 calls the live API outside the shared request ledger.
+
+## Billing and spending limits
+
+The billing account is paid. Use above a free allowance is charged.
+
+### BigQuery daily query limit
+
+The project has a custom quota of 31,457 MiB (0.03 TiB) of queries per day. It was first
+set through the API and read back on 2026-11-30, and is declared in `quota.tf`
+(`bigquery_daily_query_limit_mib`). The Terraform declaration was applied and read back
+on 2026-12-02. It resets at midnight Pacific time. When it is reached, queries fail,
+including a dashboard load after a restart. Google calls custom quotas approximate, and they cover query use only. To view or change it
+(**unverified** website steps), open **IAM & Admin → Quotas**, filter on the BigQuery API
+and select **Query usage per day**. See
+[custom query quotas](https://docs.cloud.google.com/bigquery/docs/custom-quotas).
+
+### Budget alert
+
+The billing account has a budget named "€5 Monthly Budget Alert", found on 2026-12-02
+through the Billing Budget API: €5 a month for the whole billing account, calendar months,
+credits included, with emails at 50%, 90%, 100% and 150% of actual spend (€2.50, €4.50, €5
+and €7.50). Emails go to the billing account's administrators and users by default; delivery
+was not tested. A budget only alerts: it does not stop spending, and Google's cost data can
+lag by hours.
+
+`budget.tf` can manage it as code. It is off by default. The budget made by hand must be
+imported first, or a second one would be created. `CLOUD READ` Find its ID (the Billing
+Budget API was switched on, and is declared in `budget.tf`):
+
+```powershell
+gcloud billing budgets list --billing-account '<account-id>'
+```
+
+`CHANGES` Import it, then plan. A plan that shows no change to the budget means the code
+matches; read any change before applying it:
+
+```powershell
+$env:TF_VAR_enable_budget_alert = 'true'
+```
+
+```powershell
+$env:TF_VAR_billing_account_id = '<account-id>'
+```
+
+```powershell
+terraform -chdir=infra/terraform import 'google_billing_budget.monthly[0]' 'billingAccounts/<account-id>/budgets/<budget-id>'
+```
+
+### Failure alert
+
+`monitoring.tf` declares two Cloud Monitoring alert policies, off by default. Both email you:
+
+- **Execution failed:** a pipeline execution ended failed: a timeout, a crash, or exit code 1
+  because publication was held, the worker was blocked, or a refresh was unfinished.
+- **Scheduler error:** the scheduler job logged an error, so nothing started. This needs
+  the schedule to be on.
+
+They do not tell you that a run succeeded, and they cannot notice a week in which nothing
+logged anything. Keep your address out of Git: set it only in the environment or an ignored
+`.auto.tfvars.json` file.
+
+`CHANGES` Enable them, then plan and apply as in [Terraform](#terraform). Expect the
+Monitoring setting, an email channel and one or two alert policies:
+
+```powershell
+$env:TF_VAR_enable_failure_alert = 'true'
+```
+
+```powershell
+$env:TF_VAR_notification_email = '<your-address>'
+```
+
+Cloud Monitoring has no test button for a channel, so make an execution fail on purpose.
+Starting the job with a nonsense argument in place of its normal command stops it at
+once: the pipeline code never starts, so no saved state is read or changed. This was
+**tested** on 2026-12-03 through the Cloud Run API with an `args` override: the execution
+failed after 41 seconds, wrote no log lines, left the saved state unchanged, and the
+incident opened about five minutes later. The equivalent with gcloud is not tested; check
+its flag with `--help`:
+
+```powershell
+gcloud run jobs execute sla-pipeline --project $env:GCP_PROJECT_ID --region europe-west1 --args=--deliberate-failure-test --wait
+```
+
+Expect the email within about ten minutes after the failure; the incident closes by
+itself after a day. The scheduler-error alert has no safe way to be triggered and is untested.
 
 ## Git and releases of code
 
@@ -998,15 +1201,15 @@ git push -u origin '<type>/<short-name>'
 gh pr create --base main --title 'docs: describe the change' --body-file '<description-file.md>'
 ```
 
-A pull request shows **four checks**: Linux and Windows, once for the push and once for the
-pull request. The second pair can start after the first has passed, so wait until all four
-pass:
+A pull request shows **six checks**: Linux, Windows and the Terraform job, once for the push
+and once for the pull request. The second three can start after the first three have passed,
+so wait until all six pass:
 
 ```powershell
 gh pr view '<number>' --json mergeStateStatus,statusCheckRollup
 ```
 
-Expected: four checks with conclusion `SUCCESS`, and `mergeStateStatus` `CLEAN`.
+Expected: six checks with conclusion `SUCCESS`, and `mergeStateStatus` `CLEAN`.
 
 `CHANGES` Merging updates `main` and can redeploy the app. `--match-head-commit` refuses the
 merge if the branch changed after you reviewed it:
@@ -1025,11 +1228,12 @@ Never commit credentials, `.env.local`, raw data, state, Terraform state or vari
 | Path under `data/` | Content |
 |---|---|
 | `raw/ll2/<run-id>/` | `manifest.json` and immutable `response-*.json.gz` files |
-| `state/launch_atlas.sqlite` | Current records, history, plans and conflicts |
+| `state/launch_atlas.sqlite` | Current records, history, plans and conflicts. Record text is compressed and kept once |
 | `quota.json` | Shared request ledger and wait times |
 | `exports/generations/`, `exports/active.json` | Parquet exports and the pointer to the last valid one |
 | `normalized/<run-id>/` | Output of one replayed run |
 | `snapshots/` | Input snapshots |
+| `backups/<name>/` | Verified copies made by `scripts/backup_data.py`, with a `MANIFEST.json` |
 | `worker/` | Worker state, stop marker, batch results, audits and lock |
 | `warehouse/` | Prepared files, load plans, run records and schedule logs |
 | `.writer.lock` | Lock held while something writes the data folder |
@@ -1054,6 +1258,8 @@ together if you move the data folder, and back them up.
 | Pyright or tests report missing packages | Run **Install packages** with both groups |
 | `Existing task belongs to a different checkout` | See [Fix the old Windows task registrations](#fix-the-old-windows-task-registrations) |
 | Terraform plan shows unexpected deletions | Stop. Set the missing variables |
+| Cloud pipeline reports that the state is owned, held or deferred | See [Operate and recover](#operate-and-recover) |
+| Google Cloud commands hang on one PC | A broken IPv6 route can cause this; test the connection over IPv4 |
 | Dagster hangs on Windows in a restricted shell | Use a normal terminal; the sandbox may block local sockets. Do not weaken Windows security |
 
 Check whether a lock owner still runs:

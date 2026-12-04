@@ -74,7 +74,12 @@ def validate_dbt_artifacts(
     executed = {row["unique_id"]: row for row in results.get("results", [])}
     if not expected or not expected.issubset(executed):
         raise CandidateRejected("dbt build skipped one or more enabled models/tests")
-    if any(row.get("status") not in {"success", "pass"} for row in executed.values()):
+    # An exposure has nothing to execute, so dbt build reports it as no-op.
+    exposures = manifest.get("exposures", {})
+    if any(
+        row.get("status") not in ({"no-op"} if key in exposures else {"success", "pass"})
+        for key, row in executed.items()
+    ):
         raise CandidateRejected("dbt build contains failed, skipped or warning results")
     tests = [key for key in expected if nodes[key]["resource_type"] in {"test", "unit_test"}]
     if not tests:

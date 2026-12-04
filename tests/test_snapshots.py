@@ -1,5 +1,7 @@
 import copy
 import json
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +12,7 @@ from launch_atlas.pipeline import import_raw, rebuild_state
 from launch_atlas.storage.exports import export_current
 from launch_atlas.storage.snapshots import create_input_snapshot
 from launch_atlas.storage.state import StateStore
+from launch_atlas.warehouse.loading import prepare_load_plan
 
 
 def test_a_b_a_event_keys_survive_raw_rebuild_and_parquet_export(
@@ -120,6 +123,39 @@ def test_snapshot_is_versioned_repeatable_and_retains_incomplete_plan(tmp_path: 
     assert document["state"]["plans"][0]["status"] == "in_progress"
     assert document["transformations"]["observation_event_key_version"] == "1"
     assert path.is_file()
+
+
+def test_snapshot_names_the_present_export_after_a_worker_restore(tmp_path: Path) -> None:
+    data_dir = make_snapshot_ready_state(tmp_path)
+    settings = Settings(data_dir=data_dir)
+    StateStore(data_dir).set_latest_refresh_asof("2026-11-01T12:00:00Z")
+    export_current(settings)
+    first = create_input_snapshot(settings)
+    latest = export_current(settings)["generation_id"]
+    # A hosted restore carries only the active export generation.
+    shutil.rmtree(data_dir / "exports" / "generations" / first["export"]["generation_id"])
+
+    second = create_input_snapshot(settings)
+
+    assert second["input_snapshot_id"] == first["input_snapshot_id"]
+    assert second["export"]["generation_id"] == latest
+    assert prepare_load_plan(data_dir, second["input_snapshot_id"]).tables
+
+
+def test_snapshot_records_the_image_commit_when_git_is_absent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = make_snapshot_ready_state(tmp_path)
+
+    def no_git(*args: object, **kwargs: object) -> None:
+        raise FileNotFoundError("git")
+
+    monkeypatch.setattr(subprocess, "run", no_git)
+    monkeypatch.setenv("SOURCE_COMMIT", "abc123")
+
+    snapshot = create_input_snapshot(Settings(data_dir=data_dir))
+
+    assert snapshot["transformations"]["code_revision"]["repository_commit"] == "abc123"
 
 
 def test_snapshot_refuses_tampered_export(tmp_path: Path) -> None:

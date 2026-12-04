@@ -10,12 +10,13 @@ locals {
     marts     = "Validated analytical metrics and release candidates."
     reporting = "Validated reporting releases consumed by Data Studio."
     scratch   = "Short-lived isolated candidate builds; tables expire after seven days."
+    state     = "Saved state of the scheduled cloud pipeline."
   }
   service_account_catalog = {
     ingest    = "Loads accepted local Parquet inputs into source tables."
     transform = "Runs dbt transformations and publishes reporting tables."
     reporting = "Read-only Data Studio query identity."
-    worker    = "Runs the bounded LL2 worker in Cloud Run and writes response evidence."
+    worker    = "Runs the scheduled API-to-dashboard pipeline in Cloud Run."
   }
   service_accounts = {
     for name, description in local.service_account_catalog : name => description
@@ -25,6 +26,11 @@ locals {
     source_ingest       = { dataset = "source", account = "ingest", role = "roles/bigquery.dataEditor" }
     source_worker       = { dataset = "source", account = "worker", role = "roles/bigquery.dataEditor" }
     scratch_worker      = { dataset = "scratch", account = "worker", role = "roles/bigquery.dataEditor" }
+    staging_worker      = { dataset = "staging", account = "worker", role = "roles/bigquery.dataEditor" }
+    core_worker         = { dataset = "core", account = "worker", role = "roles/bigquery.dataEditor" }
+    marts_worker        = { dataset = "marts", account = "worker", role = "roles/bigquery.dataEditor" }
+    reporting_worker    = { dataset = "reporting", account = "worker", role = "roles/bigquery.dataEditor" }
+    state_worker        = { dataset = "state", account = "worker", role = "roles/bigquery.dataEditor" }
     source_transform    = { dataset = "source", account = "transform", role = "roles/bigquery.dataViewer" }
     staging_transform   = { dataset = "staging", account = "transform", role = "roles/bigquery.dataEditor" }
     core_transform      = { dataset = "core", account = "transform", role = "roles/bigquery.dataEditor" }
@@ -52,6 +58,7 @@ resource "google_project_service" "required" {
     "artifactregistry.googleapis.com",
     "cloudbuild.googleapis.com",
     "run.googleapis.com",
+    "cloudquotas.googleapis.com",
   ])
 
   project            = var.project_id
@@ -115,6 +122,15 @@ resource "google_bigquery_dataset_iam_member" "dataset_access" {
   dataset_id = google_bigquery_dataset.layer[each.value.dataset].dataset_id
   role       = each.value.role
   member     = "serviceAccount:${google_service_account.workload[each.value.account].email}"
+}
+
+# The pipeline measures the month's query and storage use before it publishes.
+resource "google_project_iam_member" "worker_usage_reader" {
+  for_each = toset(["roles/bigquery.resourceViewer", "roles/bigquery.metadataViewer"])
+
+  project = var.project_id
+  role    = each.value
+  member  = "serviceAccount:${google_service_account.workload["worker"].email}"
 }
 
 resource "google_project_iam_member" "job_user" {

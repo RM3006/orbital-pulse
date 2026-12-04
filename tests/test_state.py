@@ -1,3 +1,5 @@
+import sqlite3
+from contextlib import closing
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -86,10 +88,108 @@ def test_stale_and_equal_timestamp_conflict_do_not_replace_current(
     tied["status"] = {"id": 7, "name": "Partial Failure"}
     assert acquisition(store, "tied", [tied], "2026-11-05T17:00:00Z")["conflict"] == 1
 
+    [(current, _)] = store.current_records()
+    assert (current["status"]["id"], current["status"]["name"]) == (3, "Launch Successful")
     with store.session() as connection:
-        row = connection.execute("SELECT raw_record_json FROM launch_current").fetchone()
-        assert '"id":3' in row[0] and '"name":"Launch Successful"' in row[0]
         assert connection.execute("SELECT COUNT(*) FROM observation_event").fetchone()[0] == 1
+
+
+def test_record_text_is_kept_once_and_compressed(
+    tmp_path: Path, records: list[dict[str, Any]]
+) -> None:
+    store = StateStore(tmp_path)
+    first = deepcopy(records[2])
+    changed = deepcopy(first)
+    changed["status"] = {"id": 7, "name": "Partial Failure"}
+    changed["last_updated"] = "2026-11-02T12:00:00Z"
+    returned = deepcopy(first)
+    returned["last_updated"] = "2026-11-03T12:00:00Z"
+    acquisition(store, "a1", [first], "2026-11-01T17:00:00Z")
+    acquisition(store, "a2", [changed], "2026-11-02T17:00:00Z")
+    acquisition(store, "a3", [returned], "2026-11-03T17:00:00Z")
+    acquisition(store, "a4", [returned], "2026-11-04T17:00:00Z")
+    acquisition(store, "a5", [first], "2026-11-05T17:00:00Z")
+
+    with store.session() as connection:
+        kept = {
+            row[0]: (row[1], len(row[2]))
+            for row in connection.execute(
+                "SELECT acquisition_id, disposition, record_zlib FROM record_sighting"
+            )
+        }
+    assert {key: value[0] for key, value in kept.items()} == {
+        "a1": "new",
+        "a2": "changed",
+        "a3": "changed",
+        "a4": "unchanged",
+        "a5": "stale",
+    }
+    assert [key for key, value in kept.items() if value[1] == 0] == ["a4", "a5"]
+    # The content returned to its first version, and the latest event supplies its text.
+    [(current, envelope)] = store.current_records()
+    assert current == returned
+    assert envelope["observed_at_utc"] == "2026-11-04T17:00:00+00:00"
+    assert [event["record_ordinal"] for event in store.observation_records()] == [0, 0, 0]
+
+
+def version_4_database(root: Path, current_text: str) -> Path:
+    """Build the previous layout with the same migrations the store applied before schema 5."""
+    path = root / "state" / "launch_atlas.sqlite"
+    store = StateStore(root)
+    with store.session() as connection:
+        connection.executescript(
+            """
+            DROP INDEX observation_launch;
+            ALTER TABLE record_sighting RENAME COLUMN record_zlib TO raw_record_json;
+            ALTER TABLE launch_current ADD COLUMN raw_record_json TEXT NOT NULL DEFAULT '';
+            PRAGMA user_version = 4;
+            """
+        )
+        connection.execute("INSERT INTO acquisition VALUES ('a1', 't', 'a1', 't')")
+        connection.execute("INSERT INTO acquisition VALUES ('a2', 't', 'a2', 't')")
+        connection.execute("INSERT INTO semantic_version VALUES ('x', '2', 'h', 't')")
+        for acquisition_id, disposition in (("a1", "new"), ("a2", "unchanged")):
+            connection.execute(
+                "INSERT INTO record_sighting VALUES (?, 0, 'x', '2', 'h', 't', 't', 'raw/p', ?, ?)",
+                (acquisition_id, '{"id":"x"}', disposition),
+            )
+        connection.execute(
+            "INSERT INTO observation_event VALUES (1, 'a1', 0, 'x', '2', 'h', 't', 't', 'first')"
+        )
+        connection.execute(
+            "INSERT INTO launch_current (launch_id, hash_version, record_hash, "
+            "source_updated_at_utc, first_seen_at_utc, last_seen_at_utc, raw_artifact, "
+            "raw_record_json) VALUES ('x', '2', 'h', 't', 't', 't2', 'raw/p', ?)",
+            (current_text,),
+        )
+    return path
+
+
+def test_version_4_state_migrates_without_losing_current_records(tmp_path: Path) -> None:
+    version_4_database(tmp_path, '{"id":"x"}')
+
+    migrated = StateStore(tmp_path)
+
+    assert migrated.current_records() == [
+        ({"id": "x"}, {"observed_at_utc": "t2", "artifact": "raw/p"})
+    ]
+    with migrated.session() as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
+        lengths = connection.execute(
+            "SELECT LENGTH(record_zlib) FROM record_sighting ORDER BY acquisition_id"
+        ).fetchall()
+    assert lengths[0][0] > 0 and lengths[1][0] == 0
+
+
+def test_version_4_migration_refuses_to_drop_unrecoverable_text(tmp_path: Path) -> None:
+    path = version_4_database(tmp_path, '{"id":"x","edited":true}')
+
+    with pytest.raises(ValueError, match="differ from their latest event"):
+        StateStore(tmp_path)
+
+    with closing(sqlite3.connect(path)) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert connection.execute("SELECT raw_record_json FROM launch_current").fetchone()[0]
 
 
 def test_failed_acquisition_rolls_back_all_changes(

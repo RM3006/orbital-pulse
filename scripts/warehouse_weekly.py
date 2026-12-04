@@ -7,13 +7,12 @@ worker is stopped/incomplete or the accepted input snapshot matches production.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import logging
 import os
 import subprocess
 import sys
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +20,15 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "pipelines"))
 
 from google.cloud import bigquery  # noqa: E402
+from launch_atlas.warehouse.guards import (  # noqa: E402
+    FREE_QUERY_BYTES,
+    FREE_STORAGE_BYTES,
+    RUN_QUERY_RESERVE_BYTES,
+    RUN_STORAGE_RESERVE_BYTES,
+    monthly_query_usage,
+    project_storage_usage,
+    warehouse_input_fingerprint,
+)
 from launch_atlas.warehouse.reporting import BigQueryReportingStore  # noqa: E402
 from launch_atlas.worker import worker_lock  # noqa: E402
 
@@ -29,10 +37,6 @@ STATE_PATH = DATA_DIR / "worker" / "state.json"
 STOP_PATH = DATA_DIR / "worker" / "stop.json"
 RUNS_DIR = DATA_DIR / "warehouse" / "runs"
 LOG_DIR = DATA_DIR / "warehouse" / "schedule"
-FREE_QUERY_BYTES = 1024**4
-FREE_STORAGE_BYTES = 10 * 1024**3
-RUN_QUERY_RESERVE_BYTES = 20 * 1024**3
-RUN_STORAGE_RESERVE_BYTES = 1024**3
 MAX_BYTES_BILLED_PER_QUERY = 100_000_000
 
 
@@ -85,43 +89,6 @@ def load_project_environment() -> dict[str, str]:
 def free_tier_scope_confirmed(environment: dict[str, str]) -> bool:
     """Return whether the user confirmed this is the account's only BQ project."""
     return environment.get("BIGQUERY_FREE_TIER_SCOPE") == "single-project-confirmed"
-
-
-def warehouse_input_fingerprint(snapshot: dict[str, Any]) -> str:
-    """Hash warehouse-relevant content, excluding generated IDs and repo commit."""
-    export = snapshot.get("export")
-    transformations = snapshot.get("transformations")
-    if not isinstance(export, dict) or not isinstance(transformations, dict):
-        raise ValueError("Input snapshot is missing export or transformation provenance")
-    code_revision = transformations.get("code_revision")
-    if not isinstance(code_revision, dict):
-        raise ValueError("Input snapshot is missing code revision provenance")
-    stable_transformations = {
-        key: value for key, value in transformations.items() if key != "repository_commit"
-    }
-    stable_transformations["code_revision"] = {
-        key: value for key, value in code_revision.items() if key != "repository_commit"
-    }
-    identity = {
-        "contract_version": snapshot.get("contract_version"),
-        "source": snapshot.get("source"),
-        "state": snapshot.get("state"),
-        "export": {
-            key: export.get(key)
-            for key in (
-                "state_revision",
-                "files",
-                "rows",
-                "coverage",
-                "table_contracts",
-                "quality_passed",
-            )
-        },
-        "transformations": stable_transformations,
-        "source_inputs": snapshot.get("source_inputs"),
-    }
-    encoded = json.dumps(identity, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
-    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 def read_snapshot(snapshot_id: str) -> dict[str, Any]:
@@ -199,60 +166,6 @@ def accepted_snapshot(environment: dict[str, str]) -> dict[str, Any]:
     document["state_revision"] = summary.get("state_revision")
     document["quality_passed"] = summary.get("quality_passed")
     return document
-
-
-def monthly_query_usage(client: bigquery.Client, project_id: str) -> tuple[int, int]:
-    now = datetime.now(UTC)
-    month_start = datetime(now.year, now.month, 1, tzinfo=UTC)
-    billed_bytes = 0
-    query_jobs = 0
-    jobs = client.list_jobs(
-        project=project_id,
-        all_users=True,
-        state_filter="DONE",
-        min_creation_time=month_start,
-    )
-    for job in jobs:
-        if str(getattr(job, "job_type", "")).upper() != "QUERY":
-            continue
-        value = getattr(job, "total_bytes_billed", None)
-        if value is None:
-            properties = getattr(job, "_properties", {})
-            error = (properties.get("status") or {}).get("errorResult") or {}
-            reason = error.get("reason")
-            processed = getattr(job, "total_bytes_processed", None)
-            if processed is None and reason in {
-                "accessDenied",
-                "invalidQuery",
-                "bytesBilledLimitExceeded",
-            }:
-                # These jobs failed before query execution, so they have no
-                # scan to count. Unknown missing statistics remain a hard stop.
-                query_jobs += 1
-                continue
-            raise RuntimeError(
-                "A completed project query job has no billed-byte count "
-                f"(state={job.state}, error_reason={reason or 'unknown'})"
-            )
-        billed_bytes += int(value)
-        query_jobs += 1
-    return billed_bytes, query_jobs
-
-
-def project_storage_usage(client: bigquery.Client, project_id: str) -> tuple[int, int]:
-    stored_bytes = 0
-    base_tables = 0
-    for dataset in client.list_datasets(project=project_id):
-        for item in client.list_tables(dataset.reference):
-            if str(getattr(item, "table_type", "")).upper() not in {"TABLE", "MATERIALIZED_VIEW"}:
-                continue
-            table = client.get_table(item.reference)
-            size = getattr(table, "num_bytes", None)
-            if size is None:
-                raise RuntimeError("A project table has no visible storage-byte count")
-            stored_bytes += int(size)
-            base_tables += 1
-    return stored_bytes, base_tables
 
 
 def ready_worker_state() -> dict[str, Any] | None:

@@ -11,4 +11,8 @@ terraform {
 
 provider "google" {
   project = var.project_id
+
+  # The Cloud Quotas API refuses a user login unless the call names the project to bill.
+  user_project_override = true
+  billing_project       = var.project_id
 }

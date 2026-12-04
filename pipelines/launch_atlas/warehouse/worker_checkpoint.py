@@ -1,4 +1,4 @@
-"""BigQuery scratch prototype for restoring a quiescent LL2 worker."""
+"""Save and restore a quiescent LL2 worker in BigQuery: hosted state and its scratch proof."""
 
 from __future__ import annotations
 
@@ -25,6 +25,32 @@ CHUNK = 2 * 1024**2
 MAX_BUNDLE = 256 * 1024**2
 MAX_RESTORED = 768 * 1024**2
 MAX_QUERY = 64 * 1024**2
+CONTROL_COLUMNS = [
+    ("key", "STRING"),
+    ("generation", "STRING"),
+    ("owner", "STRING"),
+    ("active_slot", "INT64"),
+    ("completed_slot", "INT64"),
+]
+PAYLOAD_COLUMNS = [("generation", "STRING"), ("chunk_index", "INT64"), ("body", "BYTES")]
+
+
+def _schema(columns: list[tuple[str, str]]) -> list[bigquery.SchemaField]:
+    return [bigquery.SchemaField(name, kind) for name, kind in columns]
+
+
+def _chunks(bundle: bytes) -> tuple[str, list[dict[str, object]]]:
+    if not 0 < len(bundle) <= MAX_BUNDLE:
+        raise ValueError("Invalid checkpoint bundle size")
+    generation = digest(bundle)
+    return generation, [
+        {
+            "generation": generation,
+            "chunk_index": start // CHUNK,
+            "body": base64.b64encode(bundle[start : start + CHUNK]).decode("ascii"),
+        }
+        for start in range(0, len(bundle), CHUNK)
+    ]
 
 
 def checkpoint(root: Path) -> bytes:
@@ -122,22 +148,11 @@ class BigQueryCheckpointProof:
 
     def create_scratch_tables(self) -> None:
         """Create short-lived tables for an explicit integration or one-off proof."""
-        schema = {
-            self.control: [
-                ("key", "STRING"),
-                ("generation", "STRING"),
-                ("owner", "STRING"),
-                ("active_slot", "INT64"),
-                ("completed_slot", "INT64"),
-            ],
-            self.payload: [("generation", "STRING"), ("chunk_index", "INT64"), ("body", "BYTES")],
-        }
+        schema = {self.control: CONTROL_COLUMNS, self.payload: PAYLOAD_COLUMNS}
         created = []
         try:
             for table_id, columns in schema.items():
-                table = bigquery.Table(
-                    table_id, schema=[bigquery.SchemaField(name, kind) for name, kind in columns]
-                )
+                table = bigquery.Table(table_id, schema=_schema(columns))
                 table.expires = datetime.now(UTC) + timedelta(hours=2)
                 self.client.create_table(table, timeout=20)
                 created.append(table_id)
@@ -168,18 +183,11 @@ class BigQueryCheckpointProof:
         if job.output_rows != len(rows):
             raise ValueError("Checkpoint load row count does not match")
 
+    def _payload_table(self, generation: str) -> str:
+        return self.payload
+
     def _save(self, bundle: bytes) -> str:
-        if not 0 < len(bundle) <= MAX_BUNDLE:
-            raise ValueError("Invalid checkpoint bundle size")
-        generation = digest(bundle)
-        rows: list[dict[str, object]] = [
-            {
-                "generation": generation,
-                "chunk_index": start // CHUNK,
-                "body": base64.b64encode(bundle[start : start + CHUNK]).decode("ascii"),
-            }
-            for start in range(0, len(bundle), CHUNK)
-        ]
+        generation, rows = _chunks(bundle)
         self._load(self.payload, rows, self.payload.rsplit(".", 1)[1] + "_" + generation)
         return generation
 
@@ -226,7 +234,7 @@ class BigQueryCheckpointProof:
     def read(self, generation: str) -> bytes:
         parts = sorted(
             (int(row["chunk_index"]), bytes(row["body"]))
-            for row in self.client.list_rows(self.payload, timeout=20)
+            for row in self.client.list_rows(self._payload_table(generation), timeout=120)
             if row["generation"] == generation
         )
         if not parts or [i for i, _ in parts] != list(range(len(parts))):
@@ -246,3 +254,102 @@ class BigQueryCheckpointProof:
             slot,
             generation,
         )
+
+
+class BigQueryWorkerState(BigQueryCheckpointProof):
+    """Permanent hosted worker state in its own dataset.
+
+    One control row and one table per saved bundle. The current and previous bundles
+    stay; older tables are deleted, which scans no query bytes. As in the proof,
+    ownership has no expiry: an interrupted run blocks later runs until a person
+    releases it (decision 064).
+    """
+
+    BUNDLE_PREFIX = "worker_bundle_"
+
+    def __init__(self, client: bigquery.Client, location: str, dataset: str) -> None:
+        if not re.fullmatch(r"[A-Za-z0-9_]{1,100}", dataset):
+            raise ValueError("Invalid worker state dataset")
+        self.client, self.location = client, location
+        self.dataset = f"{client.project}.{dataset}"
+        self.control = self.dataset + ".worker_control"
+        self.billed_bytes = 0
+        self._meter_lock = Lock()
+
+    def _payload_table(self, generation: str) -> str:
+        if not re.fullmatch(r"[a-f0-9]{64}", generation):
+            raise ValueError("Invalid worker state generation")
+        return f"{self.dataset}.{self.BUNDLE_PREFIX}{generation}"
+
+    def _save(self, bundle: bytes) -> str:
+        generation, rows = _chunks(bundle)
+        table_id = self._payload_table(generation)
+        schema = _schema(PAYLOAD_COLUMNS)
+        self.client.create_table(
+            bigquery.Table(table_id, schema=schema), exists_ok=True, timeout=20
+        )
+        # Truncating makes a repeated save of the same bundle harmless.
+        job = self.client.load_table_from_json(
+            rows,
+            table_id,
+            location=self.location,
+            job_config=bigquery.LoadJobConfig(schema=schema, write_disposition="WRITE_TRUNCATE"),
+        )
+        job.result(timeout=600)
+        if job.output_rows != len(rows):
+            raise ValueError("Checkpoint load row count does not match")
+        return generation
+
+    def initialize(self, bundle: bytes) -> str:
+        """Create the hosted state once; an existing control table is never replaced."""
+        self.client.create_table(
+            bigquery.Table(self.control, schema=_schema(CONTROL_COLUMNS)), timeout=20
+        )
+        try:
+            generation = self._save(bundle)
+            self._load(
+                self.control,
+                [{"key": "worker", "generation": generation, "completed_slot": -1}],
+                "sla_state_seed_" + uuid4().hex,
+            )
+        except Exception:
+            self.client.delete_table(self.control, not_found_ok=True, timeout=20)
+            raise
+        return generation
+
+    def control_row(self) -> dict[str, object]:
+        rows = list(self.client.list_rows(self.control, max_results=2, timeout=30))
+        if len(rows) != 1:
+            raise RuntimeError("Hosted worker state is missing or duplicated")
+        return dict(rows[0])
+
+    def save_progress(self, owner: str, slot: int, bundle: bytes) -> bool:
+        """Save a bundle and keep ownership, so later work cannot lose accepted data."""
+        generation = self._save(bundle)
+        return self._update(
+            "SET generation=@generation WHERE key='worker' AND owner=@owner AND active_slot=@slot",
+            owner,
+            slot,
+            generation,
+        )
+
+    def release(self, owner: str, slot: int) -> bool:
+        """Give up ownership without changing the saved bundle."""
+        return self._update(
+            "SET owner=NULL, active_slot=NULL "
+            "WHERE key='worker' AND owner=@owner AND active_slot=@slot",
+            owner,
+            slot,
+        )
+
+    def prune(self, keep: set[str]) -> int:
+        """Delete saved bundles other than the named generations."""
+        kept = {self.BUNDLE_PREFIX + generation for generation in keep}
+        stale = [
+            item.table_id
+            for item in self.client.list_tables(self.dataset, timeout=30)
+            if item.table_id.startswith(self.BUNDLE_PREFIX) and item.table_id not in kept
+        ]
+        for table_id in stale:
+            self.client.delete_table(f"{self.dataset}.{table_id}", not_found_ok=True, timeout=20)
+        return len(stale)
