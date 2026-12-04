@@ -51,7 +51,7 @@ including dated run evidence, is in Git: `git show dcf762f:docs/decisions.md`.
 | 020 | Write numbered Parquet folders and move the pointer only after checks | A failed export must not replace the last good one | — |
 | 025 | Give each observation event a stable, versioned key | The same launch can return to earlier content | Using the launch ID as the event key |
 | 026 | Pin warehouse inputs in an unchangeable local snapshot before loading | A load must refer to verified inputs | — |
-| 050 | Run collection as a local Windows task: finish history, then refresh weekly | User request; no paid or cloud runner | — |
+| 084 | Keep each accepted record text once, compressed, in SQLite (schema 5). Unchanged and stale sightings keep their content hash and raw page reference; the current record is read from its latest event (2026-11-30) | The saved state had room for about 13 weekly runs. On a copy of the real data the database went from 602 to 53 MiB, with identical exports and an identical raw replay | A larger size limit; rebuilding from raw data on each run, which does not restore plans, cursors or the request ledger |
 
 ## Warehouse and releases
 
@@ -65,7 +65,6 @@ including dated run evidence, is in Git: `git show dcf762f:docs/decisions.md`.
 | 044 | Shorten prepared folder names and check the full identity inside | Long Windows paths failed | — |
 | 045 | Run dbt as a separate command-line process | In-process calls share global state | In-process calls |
 | 051 | Block publication when a reporting row count moves by more than 10% or five rows | Allows small weekly changes and stops large ones for review | — |
-| 052 | Run the warehouse chain locally while collection is paused | State and credentials are local; no paid runner | A hosted runner without durable state |
 | 053 | Publish partial history only to a preview namespace in scratch | Keeps the full-history rule for production | — |
 | 060 | Before a scheduled rebuild, compare data and transformation content, not the snapshot ID | The ID also changes with a new commit or a regenerated export | Comparing IDs only |
 | 062 | Keep loading normalized Parquet for dbt | The raw archive does not create the 11 typed source tables | Removing the load without a replacement and tests |
@@ -86,7 +85,13 @@ including dated run evidence, is in Git: `git show dcf762f:docs/decisions.md`.
 | ID | Decision | Why | Rejected |
 |---|---|---|---|
 | 022 | Define infrastructure with Terraform | User request | OpenTofu, an earlier placeholder |
-| 031 | Stay within BigQuery's free monthly allowances (1 TiB of queries, 10 GiB of storage); no account upgrade and no trial credit beyond them | No-cost requirement | Paid use |
+| 085 | Use a paid billing account and stay within the free monthly allowances of every service used; ask before anything expected to cost money (2026-11-30) | The user upgraded the account so that services do not stop with the Free Trial | Staying on the Free Trial |
+| 086 | Limit BigQuery queries to 0.03 TiB per project per day with a custom quota. First set through the API (2026-11-30); declared in Terraform from 2026-12-02 so that it can be redeployed | The default was 200 TiB a day on a paid account. The limit is above the busiest day seen (17.4 GiB), and 31 days stay under 1 TiB. Google calls custom quotas approximate | The default limit |
+| 087 | Run the path from the API to the dashboard as one scheduled Cloud Run job, with its saved state in a BigQuery dataset: one scheduled execution a week that repeats worker ticks (each at most 8 requests, 15 an hour overall) for at most 25 minutes of waiting, no retry or automatic takeover, a changed input built once, and publication and schedule off until a test run is reviewed (2026-11-30, schedule amended 2026-12-02) | User request for one run a week. An early version had three daily slots, which the user did not ask for. Repeating a failed build would use the query allowance. This ends the local-only retention in 035; Parquet still loads straight into BigQuery | Windows tasks; Cloud Storage; a separate identity per stage, which one job cannot use |
+| 091 | Run Terraform format, validation and the mocked tests in CI, on Linux, in a clean checkout with no settings file or credentials (2026-12-04) | Only the operator's PC ran them, and its ignored settings file once changed the results | Relying on a local run before each merge |
+| 089 | Email the owner when a pipeline execution fails or the scheduler cannot start it, using Cloud Monitoring. The address stays out of the repository (2026-12-02) | The owner wanted to know about a failed Sunday run, and nothing would have told them | Reading the log by hand; a private address in a public repository |
+| 090 | Keep the €5 monthly budget the owner made by hand, with alerts at 50%, 90%, 100% and 150% of actual spend, and describe it in Terraform as an optional resource to adopt by import (2026-12-02) | It already existed, so a second budget would only duplicate emails; Terraform records it for redeployment | Creating a new budget |
+| 088 | Build one pipeline image in two stages, leaving the uv cache and installer out of the final image, and keep only the current image (2026-11-30) | The job needs dbt and Dagster, and free image storage is 0.5 GiB | A collector-only image; keeping old images |
 | 034 | Use a Google Cloud CLI user login with the `cloud-platform` scope locally | The BigQuery-only scope failed before sign-in; the user approved the wider one | A separate desktop sign-in client, kept only as an unused fallback |
 | 036 | Apply Terraform to the existing project and keep state local | User authorization; Cloud Storage is not used | A Cloud Storage state backend |
 | 048 | Measure billed bytes before enabling any schedule | An hourly build would have exceeded the free query allowance | Hourly builds |
@@ -119,4 +124,6 @@ Decided on 2026-11-28.
 | 032, 033 | Desktop sign-in client for local dbt | Replaced by 034 |
 | 037, 057, 065, 075 | Records of particular runs and deployments | See Git history |
 | 039 | CI installs the warehouse packages | Merged into 010 |
-| 063 | Cloud Run with a scheduler as a possible weekly runtime | Still not approved; see the roadmap |
+| 063 | Cloud Run with a scheduler as a possible weekly runtime | Replaced by 087 |
+| 031 | BigQuery free allowances only, with no account upgrade | Replaced by 085 |
+| 050, 052 | Collection as a local Windows task; warehouse chain run locally | Replaced by 087; deployment status is in the roadmap |

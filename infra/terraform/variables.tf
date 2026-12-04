@@ -36,7 +36,24 @@ variable "enable_data_studio_service_account" {
 }
 
 variable "worker_image_uri" {
-  description = "Optional Artifact Registry image URI for the one-task Cloud Run worker job."
+  description = "Optional Artifact Registry image URI for the one-task Cloud Run pipeline job."
   type        = string
   default     = ""
+}
+
+variable "pipeline_publish" {
+  description = "Let the cloud pipeline publish releases. When false it only builds and validates candidates."
+  type        = bool
+  default     = false
+}
+
+variable "bigquery_free_tier_scope" {
+  description = "Set to single-project-confirmed only after confirming that no other project uses the billing account."
+  type        = string
+  default     = "unknown"
+
+  validation {
+    condition     = contains(["unknown", "single-project-confirmed"], var.bigquery_free_tier_scope)
+    error_message = "Use unknown or single-project-confirmed."
+  }
 }

@@ -30,3 +30,21 @@ jobs:
       - run: uv run --no-sync python -m pytest -m "not integration and not live" --basetemp .pytest-tmp
       - run: uv run --no-sync python -m launch_atlas doctor --offline
       - run: uv build --wheel
+
+  terraform:
+    # A clean checkout has none of the operator's ignored *.auto.tfvars.json files, so these
+    # checks cannot depend on them. The tests use mock providers: no credentials, no cloud calls.
+    name: Terraform format, validation and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # Tag SHA verified against upstream on 2026-12-04.
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "1.13.1"
+          terraform_wrapper: false
+      - run: terraform -chdir=infra/terraform fmt -check -recursive
+      - run: terraform -chdir=infra/terraform init -backend=false -input=false
+      - run: terraform -chdir=infra/terraform validate
+      - run: terraform -chdir=infra/terraform test

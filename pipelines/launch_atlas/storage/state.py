@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+import zlib
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -15,7 +16,53 @@ from launch_atlas.normalize import PARSER_VERSION, timestamp
 from launch_atlas.observations import HASH_VERSION, observation_event_key, semantic_hash
 from launch_atlas.time_precision import schedule_interval
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
+
+# The sighting behind the latest accepted event holds the text of the current record.
+CURRENT_EVENT_JOIN = """
+    LEFT JOIN observation_event AS event ON event.observation_id = (
+        SELECT MAX(observation_id) FROM observation_event
+        WHERE observation_event.launch_id = current.launch_id)
+    LEFT JOIN record_sighting AS sighting
+        ON sighting.acquisition_id = event.acquisition_id
+       AND sighting.record_ordinal = event.record_ordinal
+"""
+
+
+def _pack(text: str) -> bytes:
+    return zlib.compress(text.encode("utf-8"), 6)
+
+
+def _unpack(body: bytes) -> str:
+    return zlib.decompress(body).decode("utf-8")
+
+
+def _compact_record_text(connection: sqlite3.Connection) -> None:
+    """Schema 5: keep each accepted record text once, compressed, in one transaction.
+
+    An unchanged or stale sighting keeps its content hash and raw page reference but
+    not another copy of the text. The current record is read from its latest event.
+    """
+    connection.execute("BEGIN IMMEDIATE")
+    connection.execute("CREATE INDEX observation_launch ON observation_event(launch_id)")
+    mismatched = connection.execute(
+        "SELECT COUNT(*) FROM launch_current AS current "
+        + CURRENT_EVENT_JOIN
+        + " WHERE sighting.raw_record_json IS NOT current.raw_record_json"
+    ).fetchone()[0]
+    if mismatched:
+        raise ValueError(
+            f"State migration stopped: {mismatched} current records differ from their latest event"
+        )
+    connection.create_function("pack", 1, _pack, deterministic=True)
+    connection.execute("ALTER TABLE record_sighting RENAME COLUMN raw_record_json TO record_zlib")
+    connection.execute(
+        """UPDATE record_sighting SET record_zlib = CASE
+             WHEN disposition IN ('unchanged', 'stale') AND raw_artifact IS NOT NULL THEN x''
+             ELSE pack(record_zlib) END"""
+    )
+    connection.execute("ALTER TABLE launch_current DROP COLUMN raw_record_json")
+    connection.execute("PRAGMA user_version = 5")
 
 
 def _utc(value: str) -> str:
@@ -204,6 +251,16 @@ class StateStore:
                     PRAGMA user_version = 4;
                     """
                 )
+                version = 4
+        if version == 4:
+            with self.session() as connection:
+                _compact_record_text(connection)
+            # VACUUM returns the freed pages and cannot run inside a transaction.
+            connection = self.connect()
+            try:
+                connection.execute("VACUUM")
+            finally:
+                connection.close()
 
     def apply_acquisition(
         self,
@@ -269,6 +326,7 @@ class StateStore:
                 record_hash = semantic_hash(record)
                 raw_json = json.dumps(record, sort_keys=True, separators=(",", ":"))
                 raw_artifact = envelope.get("artifact")
+                packed = _pack(raw_json)
                 connection.execute(
                     """INSERT OR IGNORE INTO semantic_version
                        VALUES (?, ?, ?, ?)""",
@@ -307,7 +365,7 @@ class StateStore:
                         source_updated,
                         record_observed_at,
                         raw_artifact,
-                        raw_json,
+                        b"" if disposition in ("unchanged", "stale") and raw_artifact else packed,
                         disposition,
                     ),
                 )
@@ -345,21 +403,20 @@ class StateStore:
                         connection.execute(
                             """UPDATE launch_current SET hash_version=?, record_hash=?,
                                source_updated_at_utc=?, last_seen_at_utc=?, raw_artifact=?,
-                               raw_record_json=?, review_required=0 WHERE launch_id=?""",
+                               review_required=0 WHERE launch_id=?""",
                             (
                                 HASH_VERSION,
                                 record_hash,
                                 source_updated,
                                 record_observed_at,
                                 raw_artifact,
-                                raw_json,
                                 launch_id,
                             ),
                         )
                     else:
                         connection.execute(
                             """INSERT INTO launch_current
-                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)""",
+                               VALUES (?, ?, ?, ?, ?, ?, ?, 0)""",
                             (
                                 launch_id,
                                 HASH_VERSION,
@@ -368,7 +425,6 @@ class StateStore:
                                 record_observed_at,
                                 record_observed_at,
                                 raw_artifact,
-                                raw_json,
                             ),
                         )
                 elif disposition == "unchanged":
@@ -845,12 +901,16 @@ class StateStore:
     def current_records(self) -> list[tuple[dict[str, Any], dict[str, Any]]]:
         with self.session() as connection:
             rows = connection.execute(
-                "SELECT raw_record_json, last_seen_at_utc, raw_artifact "
-                "FROM launch_current ORDER BY launch_id"
+                "SELECT sighting.record_zlib, current.last_seen_at_utc, current.raw_artifact "
+                "FROM launch_current AS current "
+                + CURRENT_EVENT_JOIN
+                + " ORDER BY current.launch_id"
             ).fetchall()
+            if any(row["record_zlib"] is None for row in rows):
+                raise ValueError("A current record has no accepted event text")
             return [
                 (
-                    json.loads(row["raw_record_json"]),
+                    json.loads(_unpack(row["record_zlib"])),
                     {
                         "observed_at_utc": row["last_seen_at_utc"],
                         "artifact": row["raw_artifact"],
@@ -868,7 +928,7 @@ class StateStore:
                    ) AS observation_sequence, event.acquisition_id, event.record_ordinal,
                    event.launch_id, event.record_hash,
                    event.source_updated_at_utc, event.observed_at_utc,
-                   sighting.raw_artifact, sighting.raw_record_json
+                   sighting.raw_artifact, sighting.record_zlib
                    FROM observation_event AS event
                    JOIN record_sighting AS sighting
                      ON event.acquisition_id=sighting.acquisition_id
@@ -877,7 +937,7 @@ class StateStore:
             ).fetchall()
             result = []
             for row in rows:
-                record = json.loads(row["raw_record_json"])
+                record = json.loads(_unpack(row["record_zlib"]))
                 precision = record.get("net_precision") or {}
                 net = timestamp(record.get("net"))
                 interval = schedule_interval(net, precision)

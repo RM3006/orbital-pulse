@@ -57,11 +57,15 @@ resource "google_project_iam_member" "worker_builder_logs" {
   member  = "serviceAccount:${google_service_account.worker_builder.email}"
 }
 
+locals {
+  pipeline_job_name = "sla-pipeline"
+}
+
 resource "google_cloud_run_v2_job" "worker" {
   count = var.worker_image_uri == "" ? 0 : 1
 
   project  = var.project_id
-  name     = "sla-ll2-worker"
+  name     = local.pipeline_job_name
   location = var.location
   labels = {
     project    = "space-launch-atlas"
@@ -76,7 +80,7 @@ resource "google_cloud_run_v2_job" "worker" {
     template {
       service_account = google_service_account.workload["worker"].email
       max_retries     = 0
-      timeout         = "600s"
+      timeout         = "3600s"
 
       containers {
         name  = "worker"
@@ -105,6 +109,14 @@ resource "google_cloud_run_v2_job" "worker" {
           name  = "LOCAL_DATA_DIR"
           value = "/tmp/data"
         }
+        env {
+          name  = "PIPELINE_PUBLISH"
+          value = tostring(var.pipeline_publish)
+        }
+        env {
+          name  = "BIGQUERY_FREE_TIER_SCOPE"
+          value = var.bigquery_free_tier_scope
+        }
       }
     }
   }
@@ -113,8 +125,8 @@ resource "google_cloud_run_v2_job" "worker" {
   depends_on = [
     google_project_service.required,
     google_project_iam_member.job_user["worker"],
-    google_bigquery_dataset_iam_member.dataset_access["source_worker"],
-    google_bigquery_dataset_iam_member.dataset_access["scratch_worker"],
+    google_bigquery_dataset_iam_member.dataset_access,
+    google_project_iam_member.worker_usage_reader,
     google_artifact_registry_repository_iam_member.worker_runtime_reader,
   ]
 }

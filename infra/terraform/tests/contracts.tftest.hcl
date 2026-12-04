@@ -39,9 +39,19 @@ run "app_reader_is_keyless_and_read_only" {
   }
 }
 
+# terraform test also loads the operator's ignored *.auto.tfvars.json, so every setting
+# the pipeline files define is fixed here and a local file cannot change the result.
 variables {
-  project_id = "atlas-test-project"
-  location   = "EU"
+  project_id               = "atlas-test-project"
+  location                 = "EU"
+  worker_image_uri         = ""
+  bigquery_free_tier_scope = "unknown"
+  pipeline_publish         = false
+  enable_pipeline_schedule = false
+  enable_failure_alert     = false
+  notification_email       = ""
+  enable_budget_alert      = false
+  billing_account_id       = ""
 }
 
 run "warehouse_contract" {
@@ -59,7 +69,8 @@ run "warehouse_contract" {
 
   assert {
     condition = (
-      length(output.dataset_ids) == 6 &&
+      length(output.dataset_ids) == 7 &&
+      output.dataset_ids.state == "space_launch_atlas_state" &&
       output.dataset_ids.reporting == "space_launch_atlas_reporting" &&
       output.dataset_ids.source != output.dataset_ids.reporting
     )
@@ -90,6 +101,22 @@ run "warehouse_contract" {
 
   assert {
     condition = (
+      alltrue([
+        for layer in ["source", "staging", "core", "marts", "reporting", "scratch", "state"] :
+        google_bigquery_dataset_iam_member.dataset_access["${layer}_worker"].role == "roles/bigquery.dataEditor"
+      ]) &&
+      toset(keys(google_project_iam_member.worker_usage_reader)) == toset([
+        "roles/bigquery.resourceViewer",
+        "roles/bigquery.metadataViewer",
+      ]) &&
+      length(google_cloud_run_v2_job.worker) == 0 &&
+      length(google_cloud_scheduler_job.pipeline) == 0
+    )
+    error_message = "The pipeline identity needs its datasets and read-only usage checks; nothing is deployed or scheduled by default."
+  }
+
+  assert {
+    condition = (
       google_artifact_registry_repository_iam_member.worker_runtime_reader.role == "roles/artifactregistry.reader" &&
       google_artifact_registry_repository_iam_member.worker_runtime_reader.repository == "space-launch-atlas" &&
       google_bigquery_table.ll2_raw_response_pages.dataset_id == output.dataset_ids.source &&
@@ -113,9 +140,30 @@ run "warehouse_contract" {
       "artifactregistry.googleapis.com",
       "cloudbuild.googleapis.com",
       "run.googleapis.com",
+      "cloudquotas.googleapis.com",
     ])
-    error_message = "Only required BigQuery, IAM, Resource Manager, Service Usage, Cloud Build, Cloud Run and Artifact Registry APIs should be enabled."
+    error_message = "Only required BigQuery, IAM, Resource Manager, Service Usage, Cloud Quotas, Cloud Build, Cloud Run and Artifact Registry APIs should be enabled."
   }
+
+  assert {
+    condition = (
+      google_cloud_quotas_quota_preference.bigquery_daily_queries.service == "bigquery.googleapis.com" &&
+      google_cloud_quotas_quota_preference.bigquery_daily_queries.quota_id == "QueryUsagePerDay" &&
+      google_cloud_quotas_quota_preference.bigquery_daily_queries.parent == "projects/atlas-test-project" &&
+      google_cloud_quotas_quota_preference.bigquery_daily_queries.quota_config[0].preferred_value == "31457"
+    )
+    error_message = "The project must carry the 0.03 TiB daily BigQuery query limit as code."
+  }
+}
+
+run "reject_unlimited_or_oversized_query_limit" {
+  command = plan
+
+  variables {
+    bigquery_daily_query_limit_mib = -1
+  }
+
+  expect_failures = [var.bigquery_daily_query_limit_mib]
 }
 
 run "enable_optional_data_studio_service_account" {
