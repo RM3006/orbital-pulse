@@ -1,6 +1,6 @@
 # Roadmap
 
-Last updated: 2026-12-02.
+Last updated: 2026-12-04.
 
 This is the only place for current status and next actions. Earlier dated run reports are in
 Git history: `git show dcf762f:ROADMAP.md`.
@@ -13,7 +13,7 @@ Git history: `git show dcf762f:ROADMAP.md`.
 | 1 | Local pipeline, tests and CI | Complete |
 | 2 | Full history and observed changes | Complete. Backfill 1957–2026 and full raw replay audit passed |
 | 3 | BigQuery warehouse and safe reporting releases | Complete. A production release is active |
-| 4 | Operating schedule | In progress. The cloud pipeline is deployed and published a release on 2026-12-02; its weekly schedule is off |
+| 4 | Operating schedule | In progress. The cloud pipeline is deployed with a weekly schedule (Sunday 04:00 Paris time), failure alerts and a budget alert, and published a release on 2026-12-02. It is complete once the first scheduled refresh, on 13 December, runs cleanly in one execution |
 | 5 | Dashboard and portfolio | App is public. Longer operating checks are open |
 | 6 | Satellite and spacecraft detail (release 2) | Planned |
 
@@ -37,16 +37,16 @@ earlier records and not checked again against the live service.
 | Cloud pipeline | Deployed with Terraform on 2026-12-02: job `sla-pipeline` (1 CPU, 4 GiB, 1-hour limit, no retries, publication on), the state dataset and the worker identity's access. The old job `sla-ll2-worker` was removed. The weekly schedule, Sunday 04:00 Paris time, is applied and enabled | Checked 2026-12-03 |
 | First cloud runs | Execution 1 made 7 live API requests, archived them and saved the state, then stopped: the seed copy lacked every raw `manifest.json`, because my copy command skipped files by name. The state was repaired from the backup. Execution 2 finished the refresh, loaded 11 tables, ran dbt (108 tests passed), validated, retained and published in 6 minutes. The whole chain has not yet run in one clean execution | Run and checked 2026-12-02 |
 | Production release | `sla-release-v1-dd2b69fcfbceebea1b9b9c40`, published 2026-12-02 21:24 UTC from a refresh at 21:10 UTC, validated, 108 dbt tests. Five releases are retained, including `...6cdbd68b...`; a rollback has not been tried | Checked 2026-12-02 |
-| Data cut | Refreshed in the cloud on 2026-12-02. The next refresh is due 2026-12-09 09:19 UTC, and nothing is scheduled to run it | Checked 2026-12-02 |
+| Data cut | Refreshed in the cloud on 2026-12-02. The next refresh is due 2026-12-09 09:19 UTC, and the first scheduled run after that is Sunday 13 December at 04:00 Paris time | Due date recorded from the 2026-12-02 run; schedule checked 2026-12-03 |
 | Public app | Shows "Data as of 2 Dec 2026", 281 attempts so far in 2026, compared through 1 December. The reload button works | Checked 2026-12-02 |
 | Saved state and archive | Hosted state is unowned at completed slot 0, with two saved copies of about 88 MiB. The raw-response archive has 336 rows, 7 from the cloud run | Checked 2026-12-02 |
 | Local data and backup | Local data is at revision 223, schema 4, and now behind the cloud: keep it as a spare. `data/backups/2026-12-02-before-cloud/` holds 879 MiB; its files and database match the source (checked 2026-12-02) | Checked 2026-12-02 |
 | Pipeline image | The job runs `ll2-worker:pipeline-20261202-2310` (256 MB), built from the current code, including the pre-seed check and the failure reason in the log. It was built from uncommitted code, so it records no commit. It is the only image stored. The older one was deleted on 2026-12-03; Google still reported 468 MB right after, and clears deleted layers daily | Checked 2026-12-03 |
 | Cloud Scheduler | Two jobs: the dashboard health request and the weekly pipeline run | Checked 2026-12-03 |
-| GitHub | `main` is at `1ba4988` and lacks the validator fix and all cloud pipeline work | Checked 2026-11-30 |
-| CI Terraform job | Added to `ci.yml`, not yet committed: format, validation and 18 mocked tests on Linux, with no settings file or credentials. All steps passed in a clean local copy. It has not run on GitHub | Checked 2026-12-04 |
+| GitHub | Pull request #9 (`feat/cloud-pipeline`, two commits) carries the validator fix and all the cloud pipeline work. Its six checks, Linux, Windows and Terraform for the push and for the pull request, passed on 2026-12-04 | Checked 2026-12-04 |
+| CI Terraform job | In `ci.yml`: format, validation and 18 mocked tests on Linux, with no settings file or credentials. Every step passed on GitHub in pull request #9, and in a clean local copy | Checked 2026-12-04 |
 | Windows tasks `OrbitalPulse-LL2` and `OrbitalPulse-Warehouse` | Disabled. The cloud job replaces them | Checked 2026-11-30 |
-| Local checks | Ruff, Pyright and 188 offline tests pass; 3 cloud or live tests are excluded. Terraform format, validation and 18 mocked tests pass, with the operator's settings file present. Nothing is committed | Checked 2026-12-04 |
+| Local checks | Ruff, Pyright and 188 offline tests pass; 3 cloud or live tests are excluded. Terraform format, validation and 18 mocked tests pass, with the operator's settings file present | Checked 2026-12-04 |
 | AI safety rules | Reading a dummy secret file was refused. Approval prompts appeared for a push and a merge; other "ask first" rules were not tried one by one | Secret block checked 2026-11-28; prompts confirmed by the owner 2026-11-29 |
 
 The upcoming view covers 90 days from the data cut. It becomes less useful until a new
@@ -54,19 +54,18 @@ release is published.
 
 ## Next actions
 
-### Schedule and commit
+### Schedule and release
 
 Each cloud step needs approval.
 
-1. Nothing is required before Sunday 13 December. The Terraform settings are in an
-   ignored file (done 2026-12-03; a plan from a new terminal shows no changes).
-2. The schedule is on: every Sunday at 04:00 Paris time. The refresh now due on
-   Wednesday 2026-12-09 09:19 UTC means the run on Sunday 6 December does nothing, and
-   the first refresh on a schedule is Sunday 13 December, 11 days after the last.
-3. Commit and merge the work. Rebuild the image afterwards so that it records its commit.
-4. Run one clean execution from the API call to publication, at the first scheduled run.
-5. Back up the local Terraform state.
-6. Try a release rollback once.
+1. The scheduled run on Sunday 6 December finds no refresh due. It will most likely rebuild
+   and republish the same data once, because the job's code changed after the last release
+   was built. The first scheduled refresh is Sunday 13 December, 11 days after the last.
+   Step 4 closes when that run completes cleanly in one execution.
+2. After the work is on `main`, rebuild the image so that it records its commit, then deploy
+   it by changing `worker_image_uri` in the ignored settings file and applying.
+3. Back up the local Terraform state.
+4. Try a release rollback once.
 
 ### Open risks
 
