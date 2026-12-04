@@ -362,6 +362,22 @@ def test_dbt_evidence_rejects_skipped_tests_and_wrong_candidate_relations(tmp_pa
     save()
     with pytest.raises(CandidateRejected, match="outside this candidate"):
         validate_dbt_artifacts(target, plan, prefix, dataset)
+    nodes["model.mart_landing"]["schema"] = dataset
+    # dbt build reports an exposure as no-op; only an exposure may use that status.
+    manifest["exposures"] = {"exposure.dashboard": {"resource_type": "exposure"}}
+    exposure = {"unique_id": "exposure.dashboard", "status": "no-op"}
+    results["results"].append(exposure)
+    save()
+    assert validate_dbt_artifacts(target, plan, prefix, dataset).test_count == 1
+    exposure["status"] = "error"
+    save()
+    with pytest.raises(CandidateRejected, match="failed"):
+        validate_dbt_artifacts(target, plan, prefix, dataset)
+    exposure["status"] = "no-op"
+    results["results"][0]["status"] = "no-op"
+    save()
+    with pytest.raises(CandidateRejected, match="failed"):
+        validate_dbt_artifacts(target, plan, prefix, dataset)
 
 
 @pytest.mark.integration
