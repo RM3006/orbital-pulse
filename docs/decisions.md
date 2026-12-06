@@ -78,6 +78,7 @@ including dated run evidence, is in Git: `git show dcf762f:docs/decisions.md`.
 | 070–072 | Selectable comparison years, searchable outcomes, one booster at a time, upcoming windows in ascending order, and every located site on a single-world map. Behaviour is defined in code and tests | User reviews | Combined reuse filters (tried, then removed); a six-site map limit |
 | 073 | Host on Render's free plan | User choice; Render's keyless sign-in needs a paid plan | A paid plan |
 | 074 | The hosted app has its own read-only identity, with one key kept only in Render's secret storage; the key-creation restriction was restored afterwards | The free plan cannot use keyless sign-in | Storing the key anywhere else |
+| 095 | Publish the `docs/` folder of `main` with GitHub Pages, so the pipeline map has a public address linked from the README (2026-12-06) | GitHub shows an HTML file as source code. Pages is free for a public repository and needs no workflow; the other files in `docs/` are already public | A workflow that publishes only the map |
 | 076 | Use one Cloud Scheduler job for health requests, with the GitHub workflow disabled as standby | GitHub scheduled runs arrived hours apart | GitHub as the only scheduler |
 
 ## Infrastructure, access and cost

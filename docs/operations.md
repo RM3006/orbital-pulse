@@ -1325,6 +1325,16 @@ Never commit credentials, `.env.local`, raw data, state, Terraform state or vari
 [`map-format.md`](pipeline-map/map-format.md). When the run changes, check the map against the
 code, edit `map.json`, set `checked` to today's date, then rebuild and check the page.
 
+GitHub Pages publishes the `docs/` folder of `main` (decision 095), so a merged page appears
+at <https://rm3006.github.io/orbital-pulse/pipeline-map.html> a few minutes later. Other files in `docs/` are published too. `CLOUD READ` Check
+the site, **tested** 2026-12-06:
+
+```powershell
+gh api repos/RM3006/orbital-pulse/pages --jq '.status, .source.branch, .source.path'
+```
+
+Expected: `built`, `main` and `/docs`.
+
 Rebuild the page, **tested** 2026-12-06:
 
 ```powershell

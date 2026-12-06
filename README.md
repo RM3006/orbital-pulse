@@ -5,6 +5,8 @@
 Live dashboard: **[space-launch-atlas.onrender.com](https://space-launch-atlas.onrender.com/)**.
 It runs on a free hosting plan and shows the date of the data it displays.
 
+Pipeline map: **[how the weekly run works, step by step](https://rm3006.github.io/orbital-pulse/pipeline-map.html)**.
+
 ## Purpose and audience
 
 The project turns public, worldwide space-launch data into interactive visualizations.
@@ -102,6 +104,7 @@ project's BigQuery data. The [operations guide](docs/operations.md) covers every
 |---|---|
 | [Architecture](ARCHITECTURE.md) | How does it work, and what are the trade-offs? |
 | [Roadmap](ROADMAP.md) | What is the current status, and what is next? |
+| [Pipeline map](https://rm3006.github.io/orbital-pulse/pipeline-map.html) | What happens in the weekly run, from the schedule to the dashboard? |
 | [Decisions](docs/decisions.md) | What was chosen, and why? |
 | [Operations](docs/operations.md) | How do I run, check, deploy and recover it? |
 | [Data sources](docs/data_sources.md) | Where does the data come from, and what are its limits? |

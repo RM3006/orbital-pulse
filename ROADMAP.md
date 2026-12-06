@@ -21,8 +21,9 @@ Steps 0 to 5 deliver release 1; Step 6 is release 2.
 
 Maintenance outside the numbered Steps: the Claude Code setup and the documentation
 cleanup are complete and were merged into `main` on 2026-11-29. The interactive
-[pipeline map](docs/pipeline-map.html) of the weekly run, built from `docs/pipeline-map/`, was
-added on 2026-12-06 (decision 092).
+[pipeline map](https://rm3006.github.io/orbital-pulse/pipeline-map.html) of the weekly run, built from `docs/pipeline-map/`, was
+added on 2026-12-06 (decision 092). GitHub Pages publishes it from `main`, and the README
+links it (decision 095).
 
 ## Current state
 
@@ -93,9 +94,7 @@ Each cloud step needs approval.
 
 ### Pipeline map
 
-- Link the [pipeline map](docs/pipeline-map.html) from the README and the dashboard. GitHub
-  shows an HTML file as source code, so the page first needs a place that serves it, such as
-  GitHub Pages.
+- Link the [pipeline map](https://rm3006.github.io/orbital-pulse/pipeline-map.html) from the dashboard. The README links it already.
 
 ### Next release publication
 
