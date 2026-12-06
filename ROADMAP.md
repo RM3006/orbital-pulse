@@ -45,6 +45,7 @@ earlier records and not checked again against the live service.
 | Saved state and archive | Hosted state is unowned at completed slot 0, with two saved copies of about 88 MiB. The raw-response archive has 336 rows, 7 from the cloud run | Checked 2026-12-02 |
 | Local data and backup | Local data is at revision 223, schema 4, and now behind the cloud: keep it as a spare. `data/backups/2026-12-02-before-cloud/` holds 879 MiB; its files and database match the source (checked 2026-12-02) | Checked 2026-12-02 |
 | Pipeline image | The job runs `ll2-worker:pipeline-20261204-1613` (256 MB), built from `main` at `66e1ab0` (the merge of pull request #9). The image records that commit as `SOURCE_COMMIT`. It is the only image stored: the previous one, `pipeline-20261202-2310`, was deleted on 2026-12-05. Google may still report the old total until it clears deleted layers. The image ran successfully on 2026-12-06 | Checked 2026-12-06 |
+| Terraform state | In the versioned bucket `<project-id>-terraform-state` (`europe-west1`, public access blocked, 10 older versions kept), moved there on 2026-12-06 (decision 093). A plan right after the move showed no changes. The local state file is now empty; its last content stays in the local backup file as a spare | Checked 2026-12-06 |
 | Cloud Scheduler | Two jobs: the dashboard health request and the weekly pipeline run | Checked 2026-12-03 |
 | GitHub | Pull request #9 (`feat/cloud-pipeline`) is merged into `main` at `66e1ab0`. It carried the validator fix and all the cloud pipeline work. Its six checks, Linux, Windows and Terraform for the push and for the pull request, passed on 2026-12-04 | Checked 2026-12-05 |
 | CI Terraform job | In `ci.yml`: format, validation and 18 mocked tests on Linux, with no settings file or credentials. Every step passed on GitHub in pull request #9, and in a clean local copy | Checked 2026-12-04 |
@@ -67,8 +68,7 @@ Each cloud step needs approval.
    in one clean execution, and the dashboard shows the new data date. Do not start a manual
    run before then: after 9 December it would refresh early and move the first scheduled
    refresh to 20 December.
-2. Back up the local Terraform state.
-3. Try a release rollback once.
+2. Try a release rollback once.
 
 ### Open risks
 

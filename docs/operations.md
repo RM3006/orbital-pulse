@@ -746,17 +746,57 @@ BigQuery datasets and their access, and grant project roles. Typical broad roles
 Service Usage Admin, Service Account Admin, BigQuery Admin and Project IAM Admin; a narrower
 custom role is better. Terraform does not grant these to you.
 
+### Terraform state
+
+Since 2026-12-06 the state is kept in the Cloud Storage bucket
+`<project-id>-terraform-state` in `europe-west1`, named in `infra/terraform/versions.tf`
+(decision 093). Terraform locks it during a plan or an apply. The bucket keeps object
+versions; its lifecycle rule, `infra/state-bucket-lifecycle.json`, deletes a version once
+11 newer ones exist, so the live state and the 10 newest older versions stay. Public access
+is blocked. The bucket was made with `gcloud`, outside Terraform, because Terraform needs it
+before it can run. It holds well under 1 MB in a region outside the Always Free storage
+regions, so it costs a fraction of a cent a month.
+
+`CHANGES` Create the bucket, once, **tested** 2026-12-06:
+
+```powershell
+gcloud storage buckets create "gs://$env:GCP_PROJECT_ID-terraform-state" --project $env:GCP_PROJECT_ID --location europe-west1 --uniform-bucket-level-access --public-access-prevention
+```
+
+```powershell
+gcloud storage buckets update "gs://$env:GCP_PROJECT_ID-terraform-state" --versioning --lifecycle-file infra/state-bucket-lifecycle.json
+```
+
+`CHANGES` Copy a local state into the bucket, once, **tested** 2026-12-06. Terraform then
+empties the local `terraform.tfstate` and moves its last content into
+`terraform.tfstate.backup`, replacing the older backup there. That local copy is only a
+spare: never apply from it. Afterwards, a plan should show no changes:
+
+```powershell
+terraform -chdir=infra/terraform init -migrate-state -force-copy -input=false
+```
+
+`CLOUD READ` List the stored versions, **tested** 2026-12-06:
+
+```powershell
+gcloud storage ls --all-versions "gs://$env:GCP_PROJECT_ID-terraform-state/**"
+```
+
+To undo a wrong apply, the usual fix is a corrected configuration and a new apply. Copying
+an older version back over the live one is a last resort: the older state no longer matches
+what exists in the cloud, so review a plan before any apply.
+
 ### Initialize, plan and apply
 
 All steps here are **not run** in this review. Load the cloud settings first.
 
-`DOWNLOADS` when providers are not installed:
+`DOWNLOADS` when providers are not installed. It also connects to the state bucket:
 
 ```powershell
-terraform -chdir=infra/terraform init -backend=false -input=false
+terraform -chdir=infra/terraform init -input=false
 ```
 
-Only for a new checkout adopting datasets that already exist (`CHANGES` local state), import
+Only for a new checkout adopting datasets that already exist (`CHANGES` the shared state), import
 each one. Example for `source`; repeat for `staging`, `core` and `marts`:
 
 ```powershell
