@@ -267,8 +267,9 @@ uv run --no-sync python -m launch_atlas.app
 
 Open <http://127.0.0.1:8050>. For another port, add `--port 8051`. Stop with Ctrl+C.
 
-Expected: a connecting message, then five pages. **Reload latest release** checks for a new
-release. It never refreshes source data or the warehouse. Check the process only:
+Expected: a connecting message, then five pages. Page views check for a new release at most
+every four hours; **Reload latest release** checks at once. It never refreshes source data or
+the warehouse. Check the process only:
 
 ```powershell
 curl.exe -s http://127.0.0.1:8050/healthz
@@ -847,7 +848,8 @@ curl.exe -s --max-time 90 https://space-launch-atlas.onrender.com/healthz
 Expected: `ok`. This proves only that the process is up. Also open the site and check that
 pages load and show the expected data date and release. A sleeping free instance can take
 a while to answer. A newly deployed one has to load its data again; on 2026-11-29 the first
-page took more than 10 seconds.
+page took more than 10 seconds. A release published in the last four hours may not show yet:
+**Reload latest release** checks at once, for every later visitor too.
 
 ### Check which version is deployed
 

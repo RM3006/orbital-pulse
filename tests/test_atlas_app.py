@@ -8,7 +8,9 @@ from typing import Any
 import pytest
 from dash import no_update
 from dash.exceptions import PreventUpdate
+from launch_atlas.app import views
 from launch_atlas.app.data import (
+    CHECK_INTERVAL_SECONDS,
     COLUMNS,
     READ_SCOPE,
     AppSettings,
@@ -172,6 +174,14 @@ def edition() -> Edition:
     return Edition(RID, SID, "2026-11-14T11:12:19Z", tables)
 
 
+@pytest.fixture
+def clock(monkeypatch) -> list[float]:
+    """The reader's clock in seconds; tests move time by changing clock[0]."""
+    now = [0.0]
+    monkeypatch.setattr("launch_atlas.app.data.monotonic", lambda: now[0])
+    return now
+
+
 def test_outcomes_keep_entity_keys_missingness_and_classified_denominator(edition):
     rows = Atlas(edition).outcomes("configuration")
     assert len(rows) == 2
@@ -297,9 +307,11 @@ class FakeClient:
         self.edition = edition
         self.queries: list[Any] = []
         self.release = RID  # Tests move the active pointer by changing this.
+        self.pointer_reads = 0
 
     def list_rows(self, table: str, **kwargs):
         if table.endswith("active_release"):
+            self.pointer_reads += 1
             return [
                 SimpleNamespace(pointer_key="active", release_id=self.release, updated_at="today")
             ]
@@ -354,22 +366,98 @@ def test_reader_pins_release_reuses_cache_and_caps_live_queries(edition):
         edition_sql(AppSettings(), SID + "`; DROP TABLE x")
 
 
-def test_reader_keeps_serving_new_releases_and_drops_the_oldest(edition):
+def test_reader_keeps_serving_new_releases_and_drops_the_oldest(edition, clock):
     # A hosted process can stay up for many weekly releases; it must never refuse a new one.
     client = FakeClient(edition)
     reader = EditionReader(client=client)
     releases = [f"sla-release-v1-{n:024x}" for n in range(10)]
     for release in releases:
         client.release = release
+        clock[0] += 7 * 24 * 60 * 60
         assert reader.latest().release_id == release
     assert reader.held() == set(releases[-2:])
     assert len(client.queries) == 2 * len(releases)
     client.release = releases[-2]
+    clock[0] += CHECK_INTERVAL_SECONDS
     assert reader.latest().release_id == releases[-2]  # Still held: no new query.
     assert len(client.queries) == 2 * len(releases)
 
 
-def test_page_from_a_dropped_release_stops_quietly(edition):
+def test_reader_checks_the_active_release_at_most_every_four_hours(edition, clock):
+    client = FakeClient(edition)
+    reader = EditionReader(client=client)
+    first = reader.latest()
+    assert client.pointer_reads == 1
+    published = "sla-release-v1-" + "c" * 24
+    client.release = published
+    clock[0] += CHECK_INTERVAL_SECONDS - 1
+    assert reader.latest() is first  # Page views within four hours do not ask BigQuery.
+    assert client.pointer_reads == 1
+    assert reader.latest(force=True).release_id == published  # "Reload latest release".
+    assert client.pointer_reads == 2
+    later = "sla-release-v1-" + "d" * 24
+    client.release = later
+    clock[0] += CHECK_INTERVAL_SECONDS - 1
+    assert reader.latest().release_id == published  # The forced check restarted the wait.
+    clock[0] += 1
+    assert reader.latest().release_id == later
+    assert client.pointer_reads == 3
+    assert len(client.queries) == 6  # A dry run and a SELECT for each of the three releases.
+
+
+def test_failed_release_check_is_retried_on_the_next_page_view(edition, clock):
+    client = FakeClient(edition)
+    reader = EditionReader(client=client)
+    first = reader.latest()
+    clock[0] += CHECK_INTERVAL_SECONDS
+    client.release = "not-a-release"
+    with pytest.raises(ValueError, match="unique active"):
+        reader.latest()
+    client.release = RID
+    assert reader.latest() is first
+    assert client.pointer_reads == 3
+
+
+def test_page_views_reuse_built_pages_until_the_release_changes(edition, clock, monkeypatch):
+    client = FakeClient(edition)
+    app = create_app(EditionReader(client=client))
+    callbacks = {
+        entry["callback"].__wrapped__.__name__: entry["callback"].__wrapped__
+        for entry in app.callback_map.values()
+        if "callback" in entry
+    }
+    builds: list[Atlas] = []
+    build = views.workspace
+
+    def counted(atlas: Atlas) -> list[Any]:
+        builds.append(atlas)
+        return build(atlas)
+
+    monkeypatch.setattr(views, "workspace", counted)
+    first = callbacks["load_edition"](None)
+    second = callbacks["load_edition"](None)
+    assert second[0].children is first[0].children
+    assert (len(builds), client.pointer_reads) == (1, 1)
+    published = "sla-release-v1-" + "c" * 24
+    client.release = published
+    assert callbacks["load_edition"](None)[1] == RID  # Waits for the next check.
+    reloaded = callbacks["load_edition"](1)  # "Reload latest release" checks at once.
+    assert reloaded[1] == published
+    assert reloaded[0].children is not first[0].children
+    assert len(builds) == 2
+    assert "Data as of 14 Nov 2026" in str(reloaded[0].children)
+
+
+def test_page_open_requests_the_edition_without_a_timer(edition):
+    app = create_app(EditionReader(client=FakeClient(edition)))
+    dependencies = app.server.test_client().get("/_dash-dependencies").get_json()
+    load = next(d for d in dependencies if "atlas-workspace.children" in d["output"])
+    assert [(i["id"], i["property"]) for i in load["inputs"]] == [("atlas-reload", "n_clicks")]
+    assert load["prevent_initial_call"] is False  # Dash sends it as soon as the page is drawn.
+    assert "atlas-startup" not in json.dumps(app.layout.to_plotly_json(), default=str)
+
+
+def test_page_from_a_dropped_release_stops_quietly(edition, clock):
     client = FakeClient(edition)
     reader = EditionReader(client=client)
     app = create_app(reader)
@@ -381,7 +469,8 @@ def test_page_from_a_dropped_release_stops_quietly(edition):
     releases = [f"sla-release-v1-{n:024x}" for n in range(3)]
     for release in releases:
         client.release = release
-        assert callbacks["load_edition"](1, None)[1] == release
+        clock[0] += CHECK_INTERVAL_SECONDS
+        assert callbacks["load_edition"](None)[1] == release
     booster = str(Atlas(edition).booster_options[0])
     note, *_ = callbacks["change_booster"](booster, releases[-1])
     assert note is not no_update

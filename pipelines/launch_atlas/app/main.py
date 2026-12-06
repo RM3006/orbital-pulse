@@ -37,12 +37,12 @@ def create_app(reader: EditionReader | None = None) -> Dash:
         suppress_callback_exceptions=True,
     )
     models: dict[str, Atlas] = {}
+    pages: dict[str, list[Any]] = {}
     app.layout = html.Div(
         [
             dcc.Store(id="atlas-edition"),
             *[dcc.Store(id=key + "-value", data=value) for key, value in DEFAULTS.items()],
             dcc.Store(id="atlas-outcome-page", data=0),
-            dcc.Interval(id="atlas-startup", interval=200, max_intervals=1),
             html.Div(
                 "Connecting to the latest validated BigQuery release…",
                 id="atlas-status",
@@ -63,17 +63,22 @@ def create_app(reader: EditionReader | None = None) -> Dash:
         Output("atlas-edition", "data"),
         Output("atlas-status", "children"),
         *[Output(key + "-value", "data") for key in DEFAULTS],
-        Input("atlas-startup", "n_intervals"),
         Input("atlas-reload", "n_clicks"),
-        prevent_initial_call=True,
     )
-    def load_edition(_intervals: int, _clicks: int | None) -> tuple[Any, ...]:
+    def load_edition(_clicks: int | None) -> tuple[Any, ...]:
         try:
-            edition = reader.latest()
-            model = models.setdefault(edition.release_id, Atlas(edition))
+            # Dash calls this once when the page opens, with no click, so the request starts
+            # without waiting. Only "Reload latest release" makes the reader ask BigQuery at once.
+            edition = reader.latest(force=bool(_clicks))
+            # Pages depend only on the release, so each release is modelled and built once.
+            if edition.release_id not in pages:
+                model = models.setdefault(edition.release_id, Atlas(edition))
+                pages.setdefault(edition.release_id, views.workspace(model))
+            model, page = models[edition.release_id], pages[edition.release_id]
             for release_id in set(models) - reader.held():
                 models.pop(release_id, None)  # Another request thread may have removed it.
-            children = html.Div(views.workspace(model), key=f"{edition.release_id}-{_clicks or 0}")
+                pages.pop(release_id, None)
+            children = html.Div(page, key=f"{edition.release_id}-{_clicks or 0}")
             values = {
                 **DEFAULTS,
                 "atlas-booster": str(model.booster_options[0]) if model.booster_options else "",

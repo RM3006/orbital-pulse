@@ -8,6 +8,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Lock
+from time import monotonic
 from typing import Any, Literal
 
 PROJECT = "project-5584fea9-baf6-40ef-a9a"
@@ -17,6 +18,9 @@ SNAPSHOT = re.compile(r"^sla-input-v1-[a-f0-9]{64}$")
 RELEASE = re.compile(r"^sla-release-v1-[a-f0-9]{24}$")
 # The active edition and the one before it, so open pages survive one release change.
 HELD_EDITIONS = 2
+# Releases are weekly. Page views reuse the last active-release check for this long;
+# "Reload latest release" checks at once.
+CHECK_INTERVAL_SECONDS = 4 * 60 * 60
 
 # Each relation retains its own grain. No family/hardware join can multiply launches.
 COLUMNS = {
@@ -169,6 +173,8 @@ class EditionReader:
         self._client = client
         self._editions: dict[str, Edition] = {}
         self._lock = Lock()
+        self._active: str | None = None
+        self._checked_at = 0.0
 
     @property
     def client(self) -> Any:
@@ -179,10 +185,17 @@ class EditionReader:
     def get(self, release_id: str) -> Edition:
         return self._editions[release_id]
 
-    def latest(self) -> Edition:
+    def latest(self, force: bool = False) -> Edition:
         from google.cloud import bigquery
 
         with self._lock:
+            now = monotonic()
+            if (
+                not force
+                and self._active in self._editions
+                and now - self._checked_at < CHECK_INTERVAL_SECONDS
+            ):
+                return self._editions[self._active]
             root = f"{self.settings.project}.{self.settings.reporting_dataset}"
             # Tabledata reads incur no SQL scan, and do not follow a moving view between queries.
             pointers = [
@@ -194,6 +207,7 @@ class EditionReader:
                 raise ValueError("A unique active reporting release is required")
             pointer = pointers[0]
             if pointer.release_id in self._editions:
+                self._active, self._checked_at = pointer.release_id, now
                 return self._editions[pointer.release_id]
             # All validated manifests can be paged; never silently take an arbitrary first 100.
             manifests = [
@@ -273,6 +287,7 @@ class EditionReader:
             self._editions[edition.release_id] = edition
             while len(self._editions) > HELD_EDITIONS:
                 del self._editions[next(iter(self._editions))]
+            self._active, self._checked_at = edition.release_id, now
             return edition
 
     def held(self) -> set[str]:
