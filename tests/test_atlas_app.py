@@ -6,6 +6,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from dash import no_update
+from dash.exceptions import PreventUpdate
 from launch_atlas.app.data import (
     COLUMNS,
     READ_SCOPE,
@@ -294,17 +296,20 @@ class FakeClient:
     def __init__(self, edition: Edition):
         self.edition = edition
         self.queries: list[Any] = []
+        self.release = RID  # Tests move the active pointer by changing this.
 
     def list_rows(self, table: str, **kwargs):
         if table.endswith("active_release"):
-            return [SimpleNamespace(pointer_key="active", release_id=RID, updated_at="today")]
+            return [
+                SimpleNamespace(pointer_key="active", release_id=self.release, updated_at="today")
+            ]
         return [
             SimpleNamespace(
-                release_id=RID,
+                release_id=self.release,
                 validated=True,
                 manifest_json=json.dumps(
                     {
-                        "release_id": RID,
+                        "release_id": self.release,
                         "input_snapshot_id": SID,
                         "validated": True,
                         "analysis_as_of_utc": self.edition.analysis_as_of,
@@ -318,7 +323,12 @@ class FakeClient:
         assert kwargs["api_method"] == "QUERY"  # jobs.query supports the read-only OAuth scope.
         self.queries.append(job_config)
         rows = [
-            SimpleNamespace(relation=name, payload=json.dumps(row))
+            SimpleNamespace(
+                relation=name,
+                payload=json.dumps(
+                    {**row, "release_id": self.release} if row.get("release_id") == RID else row
+                ),
+            )
             for name, values in self.edition.tables.items()
             for row in values
         ]
@@ -342,6 +352,42 @@ def test_reader_pins_release_reuses_cache_and_caps_live_queries(edition):
     assert "retained_mart_upcoming_schedule" in edition_sql(AppSettings(), SID)
     with pytest.raises(ValueError, match="snapshot"):
         edition_sql(AppSettings(), SID + "`; DROP TABLE x")
+
+
+def test_reader_keeps_serving_new_releases_and_drops_the_oldest(edition):
+    # A hosted process can stay up for many weekly releases; it must never refuse a new one.
+    client = FakeClient(edition)
+    reader = EditionReader(client=client)
+    releases = [f"sla-release-v1-{n:024x}" for n in range(10)]
+    for release in releases:
+        client.release = release
+        assert reader.latest().release_id == release
+    assert reader.held() == set(releases[-2:])
+    assert len(client.queries) == 2 * len(releases)
+    client.release = releases[-2]
+    assert reader.latest().release_id == releases[-2]  # Still held: no new query.
+    assert len(client.queries) == 2 * len(releases)
+
+
+def test_page_from_a_dropped_release_stops_quietly(edition):
+    client = FakeClient(edition)
+    reader = EditionReader(client=client)
+    app = create_app(reader)
+    callbacks = {
+        entry["callback"].__wrapped__.__name__: entry["callback"].__wrapped__
+        for entry in app.callback_map.values()
+        if "callback" in entry
+    }
+    releases = [f"sla-release-v1-{n:024x}" for n in range(3)]
+    for release in releases:
+        client.release = release
+        assert callbacks["load_edition"](1, None)[1] == release
+    booster = str(Atlas(edition).booster_options[0])
+    note, *_ = callbacks["change_booster"](booster, releases[-1])
+    assert note is not no_update
+    # The oldest release was dropped from memory; its open page keeps its view without errors.
+    with pytest.raises(PreventUpdate):
+        callbacks["change_booster"](booster, releases[0])
 
 
 def test_mixed_release_or_duplicate_labels_never_enter_cache(edition):

@@ -1327,7 +1327,7 @@ together if you move the data folder, and back them up.
 | Passes disagree, or conflicts exist | Inspect the records. Use `plan-reconcile` for history passes; conflicts block publication |
 | Warehouse run fails | Read `failure.json` and `logs/dbt.log` in the run folder. The active release is unchanged. Fix, then run again |
 | Dashboard cannot load data | Check the sign-in, impersonation permission, reader roles and network. There is no fallback to your own account or sample data |
-| Dashboard asks for a restart | It holds eight releases; restart it |
+| A dashboard page stops responding to its filters | It was opened before the two newest releases, the only ones the app keeps in memory. Choose **Reload latest release** |
 | Pyright or tests report missing packages | Run **Install packages** with both groups |
 | `Existing task belongs to a different checkout` | See [Fix the old Windows task registrations](#fix-the-old-windows-task-registrations) |
 | Terraform plan shows unexpected deletions | Stop. Set the missing variables |

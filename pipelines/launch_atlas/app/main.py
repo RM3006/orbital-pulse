@@ -6,6 +6,7 @@ import logging
 from typing import Any
 
 from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
+from dash.exceptions import PreventUpdate
 
 from launch_atlas.app import views
 from launch_atlas.app.data import EditionReader
@@ -70,6 +71,8 @@ def create_app(reader: EditionReader | None = None) -> Dash:
         try:
             edition = reader.latest()
             model = models.setdefault(edition.release_id, Atlas(edition))
+            for release_id in set(models) - reader.held():
+                models.pop(release_id, None)  # Another request thread may have removed it.
             children = html.Div(views.workspace(model), key=f"{edition.release_id}-{_clicks or 0}")
             values = {
                 **DEFAULTS,
@@ -99,6 +102,9 @@ def create_app(reader: EditionReader | None = None) -> Dash:
 
     def model_for(release_id: str) -> Atlas:
         # Browser-supplied edition IDs can only address already validated, server-held editions.
+        # A page left open across release changes keeps its view until "Reload latest release".
+        if release_id not in models:
+            raise PreventUpdate
         return models[release_id]
 
     @app.callback(
