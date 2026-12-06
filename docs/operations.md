@@ -713,7 +713,6 @@ Do not add a Cloud Storage backend.
 | `enable_failure_alert`, `notification_email` | Off, empty | Emails you when an execution fails or the scheduler cannot start it. The address stays out of Git |
 | `enable_budget_alert`, `billing_account_id`, `monthly_budget_eur`, `budget_alert_thresholds` | Off, empty, `5`, `[0.5, 0.9, 1.0, 1.5]` | The monthly budget alert as code; adopt the existing one by import |
 | `enable_pipeline_schedule`, `pipeline_schedule` | Off, `0 4 * * 0` | Cloud Scheduler job that starts the pipeline: once a week, Sunday 04:00 Paris time (the cron runs in the `Europe/Paris` zone, so it follows summer and winter time) |
-| `enable_data_studio_service_account` | Off | Optional Data Studio identity; needs a managed organization |
 
 On the operator PC, ignored files keep the flags set: `app-reader.auto.tfvars.json`,
 `render-reader.auto.tfvars.json` and `render-keepalive.auto.tfvars.json`, and since

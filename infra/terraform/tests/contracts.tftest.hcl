@@ -166,24 +166,6 @@ run "reject_unlimited_or_oversized_query_limit" {
   expect_failures = [var.bigquery_daily_query_limit_mib]
 }
 
-run "enable_optional_data_studio_service_account" {
-  command = plan
-
-  variables {
-    enable_data_studio_service_account = true
-  }
-
-  assert {
-    condition = (
-      google_bigquery_dataset_iam_member.dataset_access["reporting_reader"].role == "roles/bigquery.dataViewer" &&
-      google_bigquery_dataset_iam_member.dataset_access["reporting_reader"].dataset_id == output.dataset_ids.reporting &&
-      contains(keys(google_service_account.workload), "reporting") &&
-      length(google_project_iam_member.job_user) == 4
-    )
-    error_message = "The optional Data Studio identity must only read reporting and create query jobs."
-  }
-}
-
 run "reject_invalid_project" {
   command = plan
 

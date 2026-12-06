@@ -8,19 +8,14 @@ locals {
     staging   = "Typed and standardized source records."
     core      = "Launch, hardware, site and observation models at declared grains."
     marts     = "Validated analytical metrics and release candidates."
-    reporting = "Validated reporting releases consumed by Data Studio."
+    reporting = "Validated reporting releases read by the dashboard."
     scratch   = "Short-lived isolated candidate builds; tables expire after seven days."
     state     = "Saved state of the scheduled cloud pipeline."
   }
-  service_account_catalog = {
+  service_accounts = {
     ingest    = "Loads accepted local Parquet inputs into source tables."
     transform = "Runs dbt transformations and publishes reporting tables."
-    reporting = "Read-only Data Studio query identity."
     worker    = "Runs the scheduled API-to-dashboard pipeline in Cloud Run."
-  }
-  service_accounts = {
-    for name, description in local.service_account_catalog : name => description
-    if name != "reporting" || var.enable_data_studio_service_account
   }
   dataset_roles = {
     source_ingest       = { dataset = "source", account = "ingest", role = "roles/bigquery.dataEditor" }
@@ -37,15 +32,6 @@ locals {
     marts_transform     = { dataset = "marts", account = "transform", role = "roles/bigquery.dataEditor" }
     reporting_transform = { dataset = "reporting", account = "transform", role = "roles/bigquery.dataEditor" }
     scratch_transform   = { dataset = "scratch", account = "transform", role = "roles/bigquery.dataEditor" }
-    reporting_reader = {
-      dataset = "reporting"
-      account = "reporting"
-      role    = "roles/bigquery.dataViewer"
-    }
-  }
-  dataset_roles_enabled = {
-    for name, binding in local.dataset_roles : name => binding
-    if name != "reporting_reader" || var.enable_data_studio_service_account
   }
 }
 
@@ -116,7 +102,7 @@ resource "google_service_account" "workload" {
 }
 
 resource "google_bigquery_dataset_iam_member" "dataset_access" {
-  for_each = local.dataset_roles_enabled
+  for_each = local.dataset_roles
 
   project    = var.project_id
   dataset_id = google_bigquery_dataset.layer[each.value.dataset].dataset_id
