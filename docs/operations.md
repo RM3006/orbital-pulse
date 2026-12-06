@@ -603,6 +603,9 @@ Use `--run-id <id>` instead of `--all-runs` for selected runs; repeat it as need
 
 ### Guarded daily warehouse check
 
+> The [cloud pipeline](#cloud-pipeline) replaces this task, which is disabled. **Do not
+> install or run it** while the cloud holds the live state.
+
 The check publishes only when the worker is waiting for its weekly run, the input changed,
 the scope is confirmed and the monthly allowances keep 20 GiB of query and 1 GiB of storage
 in reserve. It writes a log in `data/warehouse/schedule/`.
@@ -713,7 +716,6 @@ Do not add a Cloud Storage backend.
 | `enable_failure_alert`, `notification_email` | Off, empty | Emails you when an execution fails or the scheduler cannot start it. The address stays out of Git |
 | `enable_budget_alert`, `billing_account_id`, `monthly_budget_eur`, `budget_alert_thresholds` | Off, empty, `5`, `[0.5, 0.9, 1.0, 1.5]` | The monthly budget alert as code; adopt the existing one by import |
 | `enable_pipeline_schedule`, `pipeline_schedule` | Off, `0 4 * * 0` | Cloud Scheduler job that starts the pipeline: once a week, Sunday 04:00 Paris time (the cron runs in the `Europe/Paris` zone, so it follows summer and winter time) |
-| `enable_data_studio_service_account` | Off | Optional Data Studio identity; needs a managed organization |
 
 On the operator PC, ignored files keep the flags set: `app-reader.auto.tfvars.json`,
 `render-reader.auto.tfvars.json` and `render-keepalive.auto.tfvars.json`, and since
@@ -746,17 +748,57 @@ BigQuery datasets and their access, and grant project roles. Typical broad roles
 Service Usage Admin, Service Account Admin, BigQuery Admin and Project IAM Admin; a narrower
 custom role is better. Terraform does not grant these to you.
 
+### Terraform state
+
+Since 2026-12-06 the state is kept in the Cloud Storage bucket
+`<project-id>-terraform-state` in `europe-west1`, named in `infra/terraform/versions.tf`
+(decision 093). Terraform locks it during a plan or an apply. The bucket keeps object
+versions; its lifecycle rule, `infra/state-bucket-lifecycle.json`, deletes a version once
+11 newer ones exist, so the live state and the 10 newest older versions stay. Public access
+is blocked. The bucket was made with `gcloud`, outside Terraform, because Terraform needs it
+before it can run. It holds well under 1 MB in a region outside the Always Free storage
+regions, so it costs a fraction of a cent a month.
+
+`CHANGES` Create the bucket, once, **tested** 2026-12-06:
+
+```powershell
+gcloud storage buckets create "gs://$env:GCP_PROJECT_ID-terraform-state" --project $env:GCP_PROJECT_ID --location europe-west1 --uniform-bucket-level-access --public-access-prevention
+```
+
+```powershell
+gcloud storage buckets update "gs://$env:GCP_PROJECT_ID-terraform-state" --versioning --lifecycle-file infra/state-bucket-lifecycle.json
+```
+
+`CHANGES` Copy a local state into the bucket, once, **tested** 2026-12-06. Terraform then
+empties the local `terraform.tfstate` and moves its last content into
+`terraform.tfstate.backup`, replacing the older backup there. That local copy is only a
+spare: never apply from it. Afterwards, a plan should show no changes:
+
+```powershell
+terraform -chdir=infra/terraform init -migrate-state -force-copy -input=false
+```
+
+`CLOUD READ` List the stored versions, **tested** 2026-12-06:
+
+```powershell
+gcloud storage ls --all-versions "gs://$env:GCP_PROJECT_ID-terraform-state/**"
+```
+
+To undo a wrong apply, the usual fix is a corrected configuration and a new apply. Copying
+an older version back over the live one is a last resort: the older state no longer matches
+what exists in the cloud, so review a plan before any apply.
+
 ### Initialize, plan and apply
 
 All steps here are **not run** in this review. Load the cloud settings first.
 
-`DOWNLOADS` when providers are not installed:
+`DOWNLOADS` when providers are not installed. It also connects to the state bucket:
 
 ```powershell
-terraform -chdir=infra/terraform init -backend=false -input=false
+terraform -chdir=infra/terraform init -input=false
 ```
 
-Only for a new checkout adopting datasets that already exist (`CHANGES` local state), import
+Only for a new checkout adopting datasets that already exist (`CHANGES` the shared state), import
 each one. Example for `source`; repeat for `staging`, `core` and `marts`:
 
 ```powershell
@@ -995,6 +1037,10 @@ it from the next execution.
 
 ### Deploy for the first time
 
+The first deployment followed these steps on 2026-12-02. Its first execution stopped
+because the seed copy lacked the raw manifests; step 3 now warns about that. The
+[Roadmap](../ROADMAP.md) has the results.
+
 1. Back up and verify the local data. This copies files inside the ignored `data`
    folder only; it leaves out replay audit copies and lock files, and copies the database
    without converting it. The exit code is 0 only if every file hash and every table's
@@ -1180,6 +1226,16 @@ itself after a day. The scheduler-error alert has no safe way to be triggered an
 
 Merging into the branch Render watches can redeploy the public app once checks pass.
 
+`main` is protected (decision 094): changes reach it only through a pull request whose three
+CI checks pass, `Python 3.12 / ubuntu-latest`, `Python 3.12 / windows-latest` and
+`Terraform format, validation and tests`. No review approval is required. The rule applies
+to administrators too, and force pushes and deleting `main` are blocked. `CLOUD READ` View
+the rule, **tested** 2026-12-06:
+
+```powershell
+gh api repos/RM3006/orbital-pulse/branches/main/protection --jq '{checks: [.required_status_checks.checks[].context], admins: .enforce_admins.enabled}'
+```
+
 **Tested** on 2026-11-28 and 2026-11-29, with real names and numbers in place of the
 placeholders.
 
@@ -1276,6 +1332,16 @@ Never commit credentials, `.env.local`, raw data, state, Terraform state or vari
 [`map-format.md`](pipeline-map/map-format.md). When the run changes, check the map against the
 code, edit `map.json`, set `checked` to today's date, then rebuild and check the page.
 
+GitHub Pages publishes the `docs/` folder of `main` (decision 095), so a merged page appears
+at <https://rm3006.github.io/orbital-pulse/pipeline-map.html> a few minutes later. Other files in `docs/` are published too. `CLOUD READ` Check
+the site, **tested** 2026-12-06:
+
+```powershell
+gh api repos/RM3006/orbital-pulse/pages --jq '.status, .source.branch, .source.path'
+```
+
+Expected: `built`, `main` and `/docs`.
+
 Rebuild the page, **tested** 2026-12-06:
 
 ```powershell
@@ -1327,7 +1393,7 @@ together if you move the data folder, and back them up.
 | Passes disagree, or conflicts exist | Inspect the records. Use `plan-reconcile` for history passes; conflicts block publication |
 | Warehouse run fails | Read `failure.json` and `logs/dbt.log` in the run folder. The active release is unchanged. Fix, then run again |
 | Dashboard cannot load data | Check the sign-in, impersonation permission, reader roles and network. There is no fallback to your own account or sample data |
-| Dashboard asks for a restart | It holds eight releases; restart it |
+| A dashboard page stops responding to its filters | It was opened before the two newest releases, the only ones the app keeps in memory. Choose **Reload latest release** |
 | Pyright or tests report missing packages | Run **Install packages** with both groups |
 | `Existing task belongs to a different checkout` | See [Fix the old Windows task registrations](#fix-the-old-windows-task-registrations) |
 | Terraform plan shows unexpected deletions | Stop. Set the missing variables |

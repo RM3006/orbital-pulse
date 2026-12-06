@@ -13,7 +13,7 @@ Field names are case-sensitive. "Text" means a non-empty string. Inside the deta
 
 | Field | Required | What it is |
 |---|---|---|
-| `title` | yes | Page title and `<h1>`, for example "Launch Atlas Pipeline Map". |
+| `title` | yes | Page title and `<h1>`, for example "Orbital Pulse Pipeline Map". |
 | `eyebrow` | no | Small uppercase line above the title: the project's name. |
 | `subtitle` | yes | One sentence under the title: which run, from its trigger to its consumer. |
 | `description` | no | The page's meta description. Defaults to `subtitle`. |

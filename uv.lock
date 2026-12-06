@@ -1997,9 +1997,6 @@ app = [
     { name = "gunicorn" },
     { name = "plotly" },
 ]
-cloud-worker = [
-    { name = "google-cloud-bigquery" },
-]
 dev = [
     { name = "playwright" },
     { name = "pyright" },
@@ -2030,7 +2027,6 @@ app = [
     { name = "gunicorn", specifier = ">=23,<24" },
     { name = "plotly", specifier = ">=6,<7" },
 ]
-cloud-worker = [{ name = "google-cloud-bigquery", specifier = ">=3,<4" }]
 dev = [
     { name = "playwright", specifier = ">=1.50,<2" },
     { name = "pyright", specifier = ">=1.1.407,<2" },

@@ -1,9 +1,11 @@
-# Space Launch Atlas: The Industrialization of Space
+# Orbital Pulse: The Industrialization of Space
 
 **How is access to orbit changing: who launches, how reliably, and with how much reuse?**
 
 Live dashboard: **[space-launch-atlas.onrender.com](https://space-launch-atlas.onrender.com/)**.
 It runs on a free hosting plan and shows the date of the data it displays.
+
+Pipeline map: **[how the weekly run works, step by step](https://rm3006.github.io/orbital-pulse/pipeline-map.html)**.
 
 ## Purpose and audience
 
@@ -14,9 +16,11 @@ The project turns public, worldwide space-launch data into interactive visualiza
 - **Technical reviewers** can trace each metric to its source, grain and quality checks.
 
 It is also a demonstration of data engineering and analytics engineering: repeatable
-ingestion, modeling, testing and controlled publication. The repository folder is
-`orbital-pulse`; the Python distribution is `space-launch-atlas` and the package is
-`launch_atlas`.
+ingestion, modeling, testing and controlled publication. The project and its repository
+are called Orbital Pulse (`orbital-pulse`). Technical names keep the earlier project name:
+the Python distribution `space-launch-atlas`, the package `launch_atlas`, the BigQuery
+datasets `space_launch_atlas_*`, the `sla-` identities and release IDs, and the dashboard's
+address.
 
 ## What the dashboard shows
 
@@ -70,9 +74,8 @@ release stays active.
 
 **Stack:** Python 3.12, uv, httpx, Pydantic, Polars, SQLite, Parquet, BigQuery, dbt Core,
 Dagster, Plotly Dash with custom HTML/CSS, Terraform, Render and GitHub Actions.
-Google Cloud Scheduler sends the hosted app a health request. A Cloud Run job for the whole
-path from the API to the dashboard is built in this repository; the
-[roadmap](ROADMAP.md) says whether it is deployed and scheduled. The Google Cloud billing
+Google Cloud Scheduler sends the hosted app a health request. A Cloud Run job runs the whole
+path from the API to the dashboard once a week, on Sundays. The Google Cloud billing
 account is paid, and the project is designed to stay within the free monthly allowances.
 
 ## Try it offline
@@ -102,6 +105,7 @@ project's BigQuery data. The [operations guide](docs/operations.md) covers every
 |---|---|
 | [Architecture](ARCHITECTURE.md) | How does it work, and what are the trade-offs? |
 | [Roadmap](ROADMAP.md) | What is the current status, and what is next? |
+| [Pipeline map](https://rm3006.github.io/orbital-pulse/pipeline-map.html) | What happens in the weekly run, from the schedule to the dashboard? |
 | [Decisions](docs/decisions.md) | What was chosen, and why? |
 | [Operations](docs/operations.md) | How do I run, check, deploy and recover it? |
 | [Data sources](docs/data_sources.md) | Where does the data come from, and what are its limits? |

@@ -6,7 +6,7 @@ exposures:
     type: dashboard
     url: https://space-launch-atlas.onrender.com
     owner:
-      name: Space Launch Atlas maintainer
+      name: Orbital Pulse maintainer
     description: |
       Five-page Plotly Dash application: Overview, Providers & vehicles, Spaceports,
       Reuse & landings, and Upcoming & coverage.

@@ -32,7 +32,7 @@ from launch_atlas.windows import create_backfill_plan, create_reconcile_plan, cr
 
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(
-        description="Space Launch Atlas: local LL2 raw storage; cloud writes are explicit commands."
+        description="Orbital Pulse: local LL2 raw storage; cloud writes are explicit commands."
     )
     commands = root.add_subparsers(dest="command", required=True)
     doctor = commands.add_parser("doctor", help="Offline configuration and dependency check")

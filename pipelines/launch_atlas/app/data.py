@@ -15,6 +15,8 @@ READ_SCOPE = "https://www.googleapis.com/auth/bigquery.readonly"
 IDENTIFIER = re.compile(r"^[a-z][a-z0-9_]{0,100}$")
 SNAPSHOT = re.compile(r"^sla-input-v1-[a-f0-9]{64}$")
 RELEASE = re.compile(r"^sla-release-v1-[a-f0-9]{24}$")
+# The active edition and the one before it, so open pages survive one release change.
+HELD_EDITIONS = 2
 
 # Each relation retains its own grain. No family/hardware join can multiply launches.
 COLUMNS = {
@@ -266,8 +268,13 @@ class EditionReader:
                 str(pointer.updated_at),
                 int(job.total_bytes_billed or 0),
             )
-            # Keep a bounded cache; existing sessions retain their edition until a full reload.
-            if len(self._editions) >= 8:
-                raise ValueError("Restart the local app to load additional reporting editions")
+            # Keep a bounded cache: the newest editions in load order. A long-running hosted
+            # process must keep serving new releases, so the oldest edition is dropped.
             self._editions[edition.release_id] = edition
+            while len(self._editions) > HELD_EDITIONS:
+                del self._editions[next(iter(self._editions))]
             return edition
+
+    def held(self) -> set[str]:
+        """Release IDs of the editions currently kept in memory."""
+        return set(self._editions)

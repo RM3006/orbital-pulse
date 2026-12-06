@@ -29,12 +29,6 @@ variable "dataset_prefix" {
   }
 }
 
-variable "enable_data_studio_service_account" {
-  description = "Create the optional Data Studio service-account identity; requires a managed Workspace or Cloud Identity organization."
-  type        = bool
-  default     = false
-}
-
 variable "worker_image_uri" {
   description = "Optional Artifact Registry image URI for the one-task Cloud Run pipeline job."
   type        = string

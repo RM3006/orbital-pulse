@@ -178,7 +178,7 @@ needed: a held publication, a blocked worker or an unfinished refresh.
 
 Ownership has no timeout and nothing takes over from a dead run, because a source request may
 have been made and not recorded. A person releases the owner after reading the log. Saved
-state is one bundle of about 107 MiB, with limits of 256 MiB compressed and 768 MiB restored.
+state is one bundle, with limits of 256 MiB compressed and 768 MiB restored.
 
 ## Dashboard
 
@@ -187,7 +187,8 @@ state is one bundle of about 107 MiB, with limits of 256 MiB compressed and 768 
 - It then runs one fixed `SELECT` over 11 retained relations and the launch-name source
   table of the same snapshot, after a dry run, with a 250 MB cap.
 - It checks release and snapshot IDs, row counts and unique launch names before use. It
-  keeps up to eight editions in memory; filters run no new query.
+  keeps the two newest editions in memory and drops older ones; filters run no new query.
+  A page opened before both of them keeps its view until it is reloaded.
 - If a reload fails, the page keeps the previous edition. There is no sample-data fallback.
 - `/healthz` returns `ok` without touching BigQuery. It shows that the process is up, not
   that data loads.
@@ -208,7 +209,7 @@ Terraform manages:
   `state` (new scratch tables expire after seven days; saved worker state has no expiry);
 - the protected, partitioned raw-response table;
 - service accounts for ingestion, transformation, the worker and image builds, with dataset or
-  repository roles, plus an optional Data Studio identity that is off by default. The worker
+  repository roles. The worker
   identity runs the whole job: it edits every dataset, creates query jobs, and reads project
   job and table metadata to check the free allowances;
 - the two dashboard readers, each with query access and read access to `reporting` and
@@ -231,7 +232,8 @@ billing account, live in ignored `.auto.tfvars.json` files, never in Git. See th
 The integrated runner builds all dbt candidates in `scratch`. The `staging`, `core` and
 `marts` datasets are used only by a standalone dbt run. dbt owns analytical tables and
 views; the pipeline owns loads and release records; Terraform owns datasets and access.
-Terraform state is a local, ignored file.
+Terraform state is in a versioned Cloud Storage bucket created outside Terraform
+(decision 093).
 
 ## Hosting and automation
 

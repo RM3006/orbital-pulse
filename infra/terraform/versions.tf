@@ -1,6 +1,13 @@
 terraform {
   required_version = ">= 1.13.1, < 2.0.0"
 
+  # Versioned and locked state, created outside Terraform (decision 093). Backend blocks
+  # cannot read variables. CI and the mocked tests use `init -backend=false`.
+  backend "gcs" {
+    bucket = "project-5584fea9-baf6-40ef-a9a-terraform-state"
+    prefix = "space-launch-atlas"
+  }
+
   required_providers {
     google = {
       source  = "hashicorp/google"

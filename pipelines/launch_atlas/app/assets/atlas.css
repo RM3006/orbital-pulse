@@ -3,7 +3,7 @@
   #printed-launch-atlas *, #printed-launch-atlas *::before, #printed-launch-atlas *::after { box-sizing:border-box; }
   #printed-launch-atlas [hidden] { display:none !important; }
   #printed-launch-atlas :where(h2,h3,p,figure,dl,dd) { margin:0; }
-  #printed-launch-atlas .atlas-mast { padding:18px var(--pad) 13px; border-top:6px solid var(--blue); display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 18px; }
+  #printed-launch-atlas .atlas-mast { padding:18px var(--pad) 13px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 18px; }
   #printed-launch-atlas .atlas-wordmark { display:flex; align-items:center; gap:8px; font:700 23px/.98 var(--headline-font); letter-spacing:.015em; }
   #printed-launch-atlas .atlas-wordmark span { width:11px; height:11px; background:var(--blue); display:block; }
   #printed-launch-atlas .atlas-edition, #printed-launch-atlas .atlas-label, #printed-launch-atlas .atlas-footer { font:500 11px/1.4 var(--mono); }

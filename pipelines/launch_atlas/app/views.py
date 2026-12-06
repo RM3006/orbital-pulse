@@ -1237,7 +1237,7 @@ def workspace(atlas: Atlas) -> list[Any]:
                 html.Div(
                     [
                         html.Span(**cast(dict[str, Any], {"aria-hidden": "true"})),
-                        "Space Launch Atlas",
+                        "Orbital Pulse",
                     ],
                     className="atlas-wordmark",
                 ),
