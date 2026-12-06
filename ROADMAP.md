@@ -13,7 +13,7 @@ Git history: `git show dcf762f:ROADMAP.md`.
 | 1 | Local pipeline, tests and CI | Complete |
 | 2 | Full history and observed changes | Complete. Backfill 1957–2026 and full raw replay audit passed |
 | 3 | BigQuery warehouse and safe reporting releases | Complete. A production release is active |
-| 4 | Operating schedule | In progress. The cloud pipeline is deployed with a weekly schedule (Sunday 04:00 Paris time), failure alerts and a budget alert, and published a release on 2026-12-02. It is complete once the first scheduled refresh, on 13 December, runs cleanly in one execution |
+| 4 | Operating schedule | In progress. The cloud pipeline is deployed with a weekly schedule (Sunday 04:00 Paris time), failure alerts and a budget alert, and published releases on 2026-12-02 and, from its first scheduled run, on 2026-12-06. It is complete once the first scheduled refresh, on 13 December, runs cleanly in one execution |
 | 5 | Dashboard and portfolio | App is public. Longer operating checks are open |
 | 6 | Satellite and spacecraft detail (release 2) | Planned |
 
@@ -36,14 +36,15 @@ earlier records and not checked again against the live service.
 | Failure alert | Applied: an email channel, an execution-failed policy and a scheduler-error policy. A deliberate failure on 2026-12-03 (20:50 UTC) opened the execution-failed incident at 20:55 UTC. The owner confirmed that the email arrived. The scheduler-error policy is untested | Run and checked 2026-12-03 |
 | BigQuery use | 0.60 GiB stored on 2026-11-30. On 2026-12-02 the project's queries billed 2.26 GiB, including both cloud runs and today's checks; November billed about 49 GiB | Checked 2026-12-02 |
 | BigQuery daily query limit | 31,457 MiB (0.03 TiB) per project per day. Applied through Terraform (`quota.tf`) on 2026-12-02 and read back in both Google views | Checked 2026-12-02 |
-| Cloud pipeline | Deployed with Terraform on 2026-12-02: job `sla-pipeline` (1 CPU, 4 GiB, 1-hour limit, no retries, publication on), the state dataset and the worker identity's access. The old job `sla-ll2-worker` was removed. The weekly schedule, Sunday 04:00 Paris time, is enabled, next at 2026-12-06 03:00 UTC. The job's image was changed to the one built from `main` on 2026-12-05 | Checked 2026-12-05 |
+| Cloud pipeline | Deployed with Terraform on 2026-12-02: job `sla-pipeline` (1 CPU, 4 GiB, 1-hour limit, no retries, publication on), the state dataset and the worker identity's access. The old job `sla-ll2-worker` was removed. The weekly schedule, Sunday 04:00 Paris time, is enabled; its first run was 2026-12-06 03:00 UTC and the next is 2026-12-13 03:00 UTC. The job's image was changed to the one built from `main` on 2026-12-05 | Checked 2026-12-06 |
 | First cloud runs | Execution 1 made 7 live API requests, archived them and saved the state, then stopped: the seed copy lacked every raw `manifest.json`, because my copy command skipped files by name. The state was repaired from the backup. Execution 2 finished the refresh, loaded 11 tables, ran dbt (108 tests passed), validated, retained and published in 6 minutes. The whole chain has not yet run in one clean execution | Run and checked 2026-12-02 |
-| Production release | `sla-release-v1-dd2b69fcfbceebea1b9b9c40`, published 2026-12-02 21:24 UTC from a refresh at 21:10 UTC, validated, 108 dbt tests. Five releases are retained, including `...6cdbd68b...`; a rollback has not been tried | Checked 2026-12-02 |
+| First scheduled run | Execution `sla-pipeline-svh9h`, 2026-12-06 03:00–03:05 UTC, succeeded. No refresh was due, so it made no source request (`requests_total` stayed at 220). It rebuilt the 2 December data with the new code, then retained and published a release | Execution, log and active release checked 2026-12-06 |
+| Production release | `sla-release-v1-f9b94a148564fb22c4d116f2`, published 2026-12-06 03:05 UTC by the scheduled run, from the same data as the previous release, `sla-release-v1-dd2b69fcfbceebea1b9b9c40` (published 2026-12-02 21:24 UTC, 108 dbt tests). The new release's test count and the number of retained releases were not checked. A rollback has not been tried | Active release checked 2026-12-06; earlier details checked 2026-12-02 |
 | Data cut | Refreshed in the cloud on 2026-12-02. The next refresh is due 2026-12-09 09:19 UTC, and the first scheduled run after that is Sunday 13 December at 04:00 Paris time | Due date recorded from the 2026-12-02 run; schedule checked 2026-12-03 |
 | Public app | Shows "Data as of 2 Dec 2026", 281 attempts so far in 2026, compared through 1 December. The reload button works | Checked 2026-12-02 |
 | Saved state and archive | Hosted state is unowned at completed slot 0, with two saved copies of about 88 MiB. The raw-response archive has 336 rows, 7 from the cloud run | Checked 2026-12-02 |
 | Local data and backup | Local data is at revision 223, schema 4, and now behind the cloud: keep it as a spare. `data/backups/2026-12-02-before-cloud/` holds 879 MiB; its files and database match the source (checked 2026-12-02) | Checked 2026-12-02 |
-| Pipeline image | The job runs `ll2-worker:pipeline-20261204-1613` (256 MB), built from `main` at `66e1ab0` (the merge of pull request #9). The image records that commit as `SOURCE_COMMIT`. It is the only image stored: the previous one, `pipeline-20261202-2310`, was deleted on 2026-12-05. Google may still report the old total until it clears deleted layers. The new image has not run yet | Checked 2026-12-05 |
+| Pipeline image | The job runs `ll2-worker:pipeline-20261204-1613` (256 MB), built from `main` at `66e1ab0` (the merge of pull request #9). The image records that commit as `SOURCE_COMMIT`. It is the only image stored: the previous one, `pipeline-20261202-2310`, was deleted on 2026-12-05. Google may still report the old total until it clears deleted layers. The image ran successfully on 2026-12-06 | Checked 2026-12-06 |
 | Cloud Scheduler | Two jobs: the dashboard health request and the weekly pipeline run | Checked 2026-12-03 |
 | GitHub | Pull request #9 (`feat/cloud-pipeline`) is merged into `main` at `66e1ab0`. It carried the validator fix and all the cloud pipeline work. Its six checks, Linux, Windows and Terraform for the push and for the pull request, passed on 2026-12-04 | Checked 2026-12-05 |
 | CI Terraform job | In `ci.yml`: format, validation and 18 mocked tests on Linux, with no settings file or credentials. Every step passed on GitHub in pull request #9, and in a clean local copy | Checked 2026-12-04 |
@@ -60,10 +61,12 @@ release is published.
 
 Each cloud step needs approval.
 
-1. The scheduled run on Sunday 6 December finds no refresh due. It will most likely rebuild
-   and republish the same data once, because the job's code changed after the last release
-   was built. The first scheduled refresh is Sunday 13 December, 11 days after the last.
-   Step 4 closes when that run completes cleanly in one execution.
+1. The scheduled run on Sunday 6 December found no refresh due and republished the same
+   data with the new code. The first scheduled refresh is Sunday 13 December, 11 days after
+   the last. Step 4 closes when that run fetches new data, builds, validates and publishes
+   in one clean execution, and the dashboard shows the new data date. Do not start a manual
+   run before then: after 9 December it would refresh early and move the first scheduled
+   refresh to 20 December.
 2. Back up the local Terraform state.
 3. Try a release rollback once.
 
