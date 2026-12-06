@@ -81,6 +81,7 @@ including dated run evidence, is in Git: `git show dcf762f:docs/decisions.md`.
 | 074 | The hosted app has its own read-only identity, with one key kept only in Render's secret storage; the key-creation restriction was restored afterwards | The free plan cannot use keyless sign-in | Storing the key anywhere else |
 | 095 | Publish the `docs/` folder of `main` with GitHub Pages, so the pipeline map has a public address linked from the README (2026-12-06) | GitHub shows an HTML file as source code. Pages is free for a public repository and needs no workflow; the other files in `docs/` are already public | A workflow that publishes only the map |
 | 076 | Use one Cloud Scheduler job for health requests, with the GitHub workflow disabled as standby | GitHub scheduled runs arrived hours apart | GitHub as the only scheduler |
+| 097 | Build each release's dashboard pages once and keep them in memory. Page views reuse the last check of the active release for four hours; **Reload latest release** checks at once (2026-12-06) | On the free plan the first request took 1.3–2.0 s, mostly building pages that are the same for every visitor until the weekly release. The check is a free table read, so this is for speed, not cost. Four hours is the owner's choice | Checking and building on every page view |
 
 ## Infrastructure, access and cost
 
