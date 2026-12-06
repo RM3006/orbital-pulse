@@ -1219,6 +1219,16 @@ itself after a day. The scheduler-error alert has no safe way to be triggered an
 
 Merging into the branch Render watches can redeploy the public app once checks pass.
 
+`main` is protected (decision 094): changes reach it only through a pull request whose three
+CI checks pass, `Python 3.12 / ubuntu-latest`, `Python 3.12 / windows-latest` and
+`Terraform format, validation and tests`. No review approval is required. The rule applies
+to administrators too, and force pushes and deleting `main` are blocked. `CLOUD READ` View
+the rule, **tested** 2026-12-06:
+
+```powershell
+gh api repos/RM3006/orbital-pulse/branches/main/protection --jq '{checks: [.required_status_checks.checks[].context], admins: .enforce_admins.enabled}'
+```
+
 **Tested** on 2026-11-28 and 2026-11-29, with real names and numbers in place of the
 placeholders.
 
