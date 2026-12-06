@@ -1,5 +1,5 @@
 {% docs __overview__ %}
-# Space Launch Atlas: metric definitions
+# Orbital Pulse: metric definitions
 
 This dbt project is the home of the model and metric definitions. Source behaviour and
 provenance are described in `docs/data_sources.md`.

@@ -17,6 +17,7 @@ including dated run evidence, is in Git: `git show dcf762f:docs/decisions.md`.
 |---|---|---|---|
 | 001 | Keep the folder name `orbital-pulse`; the package is `space-launch-atlas` / `launch_atlas` | — | — |
 | 009 | MIT for project code; attribute The Space Devs data separately | Source data and images have their own terms; images are not rendered | — |
+| 096 | Rename the project's visible name to Orbital Pulse: the dashboard, documents, pipeline map, licence holder and the User-Agent sent to Launch Library 2. Code, cloud and dated-evidence names keep `space-launch-atlas`, `space_launch_atlas`, `launch_atlas` and `sla-`; this replaces the licence holder named in 081 (2026-12-06) | Owner's request. BigQuery datasets and the Render address cannot be renamed, only recreated, and stored release IDs contain `sla-` | Renaming code and cloud names too |
 | 023 | Satellite and spacecraft detail belongs to release 2 | It needs reviewed identifier and source coverage | — |
 | 024 | Call delivery milestones "Step" | Chosen with a consolidation into fewer documents; document layout is now decision 078 | Separate execution plans and guides |
 | 038 | Publish the code in the public `RM3006/orbital-pulse` repository | User request | — |

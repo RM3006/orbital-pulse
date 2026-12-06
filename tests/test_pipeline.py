@@ -24,7 +24,7 @@ def test_budget_resume_idempotency_and_replay(
     def handler(request: httpx.Request) -> httpx.Response:
         calls.append(str(request.url))
         assert request.headers["Accept"] == "application/json"
-        assert "SpaceLaunchAtlas" in request.headers["User-Agent"]
+        assert "OrbitalPulse" in request.headers["User-Agent"]
         offset = int(parse_qs(request.url.query.decode()).get("offset", [0])[0])
         return httpx.Response(
             200,

@@ -1,4 +1,4 @@
-# Space Launch Atlas: The Industrialization of Space
+# Orbital Pulse: The Industrialization of Space
 
 **How is access to orbit changing: who launches, how reliably, and with how much reuse?**
 
@@ -16,9 +16,11 @@ The project turns public, worldwide space-launch data into interactive visualiza
 - **Technical reviewers** can trace each metric to its source, grain and quality checks.
 
 It is also a demonstration of data engineering and analytics engineering: repeatable
-ingestion, modeling, testing and controlled publication. The repository folder is
-`orbital-pulse`; the Python distribution is `space-launch-atlas` and the package is
-`launch_atlas`.
+ingestion, modeling, testing and controlled publication. The project and its repository
+are called Orbital Pulse (`orbital-pulse`). Technical names keep the earlier project name:
+the Python distribution `space-launch-atlas`, the package `launch_atlas`, the BigQuery
+datasets `space_launch_atlas_*`, the `sla-` identities and release IDs, and the dashboard's
+address.
 
 ## What the dashboard shows
 

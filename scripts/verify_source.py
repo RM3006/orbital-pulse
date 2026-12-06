@@ -47,7 +47,7 @@ def main() -> None:
             url,
             headers={
                 "Accept": "application/json",
-                "User-Agent": "SpaceLaunchAtlas/0.1 (local research bootstrap)",
+                "User-Agent": "OrbitalPulse/0.1 (local research bootstrap)",
             },
         )
         try:

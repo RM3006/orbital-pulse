@@ -1,8 +1,8 @@
 {
-  "title": "Launch Atlas Pipeline Map",
-  "eyebrow": "Space Launch Atlas",
+  "title": "Orbital Pulse Pipeline Map",
+  "eyebrow": "Orbital Pulse",
   "subtitle": "The weekly run, from the Cloud Scheduler trigger to the public dashboard on Render.",
-  "description": "Interactive map of the Space Launch Atlas weekly pipeline, from Cloud Scheduler to the dashboard on Render.",
+  "description": "Interactive map of the Orbital Pulse weekly pipeline, from Cloud Scheduler to the dashboard on Render.",
   "checked": "2026-12-06",
   "dataLabel": "BigQuery dataset",
   "legend": {"data": "Data: BigQuery dataset or outside API"},

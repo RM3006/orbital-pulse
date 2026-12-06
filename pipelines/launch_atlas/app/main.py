@@ -32,7 +32,7 @@ def create_app(reader: EditionReader | None = None) -> Dash:
     app = Dash(
         __name__,
         assets_folder=str(views.ASSETS),
-        title="Space Launch Atlas",
+        title="Orbital Pulse",
         update_title="",
         suppress_callback_exceptions=True,
     )

@@ -1,4 +1,4 @@
-# Space Launch Atlas
+# Orbital Pulse
 
 Public portfolio project: Launch Library 2 (LL2) -> Python -> BigQuery and dbt -> Dash.
 Release 1 covers launch analytics. Satellite and spacecraft detail belongs to release 2.
