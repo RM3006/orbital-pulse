@@ -49,6 +49,7 @@ If a check fails, report the output and stop. Do not mark the Step finished.
 | `README.md` | Purpose, scope, features or quick start changed | Keep it for visitors; no status log |
 | Model YAML and `models/marts/docs.md` | A model or metric changed | Describe what the SQL does |
 | `CLAUDE.md` | A rule, command or trap changed | Keep it short |
+| `docs/pipeline-map/map.json` | The weekly run's steps, tools, data, schedule or failure handling changed | Check the map against the code, edit `map.json`, set `checked` to today, then rebuild and check the page (`docs/operations.md`, Pipeline map) |
 
 Before a merge, write statements that will still be true once the work is on `main`. Do not
 claim a merge, deployment or live check that has not happened.

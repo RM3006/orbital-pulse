@@ -1,0 +1,622 @@
+{
+  "title": "Launch Atlas Pipeline Map",
+  "eyebrow": "Space Launch Atlas",
+  "subtitle": "The weekly run, from the Cloud Scheduler trigger to the public dashboard on Render.",
+  "description": "Interactive map of the Space Launch Atlas weekly pipeline, from Cloud Scheduler to the dashboard on Render.",
+  "checked": "2026-12-06",
+  "dataLabel": "BigQuery dataset",
+  "legend": {"data": "Data: BigQuery dataset or outside API"},
+  "views": [
+    {"id": "full", "label": "Full map", "note": "Both outcomes of the fork at step 10."},
+    {"id": "nothing-new", "label": "Nothing new", "note": "The run that stops at A1. The fetch (4 to 8) is skipped when no refresh is due. Nothing is rebuilt; the dashboard keeps serving the last release."},
+    {"id": "new-data", "label": "New data or code", "note": "The build and release chain, 11 to 17, that follows a new fingerprint. New code alone can skip the fetch."}
+  ],
+  "earlyEnd": {"to": "save", "note": "on failure"},
+  "layout": {"fixedColumns": {"19": "70px", "21": "60px"}},
+  "nodes": [
+    {"id": "scheduler", "kind": "step", "num": "1", "name": "Start the weekly run", "tool": "Cloud Scheduler", "col": 1, "lane": "trunk", "phoneRow": 1, "showIn": ["nothing-new", "new-data"]},
+    {"id": "job", "kind": "step", "num": "2", "name": "Start the pipeline container", "tool": "Cloud Run", "col": 2, "lane": "trunk", "phoneRow": 2, "showIn": ["nothing-new", "new-data"]},
+    {"id": "restore", "kind": "step", "num": "3", "name": "Restore saved state", "tool": "BigQuery", "col": 3, "lane": "trunk", "phoneRow": 3, "showIn": ["nothing-new", "new-data"]},
+    {"id": "ll2", "kind": "step", "num": "4", "name": "Call Launch Library 2", "tool": "httpx", "col": 4, "lane": "trunk", "phoneRow": 4, "showIn": ["new-data"]},
+    {"id": "raw", "kind": "step", "num": "5", "name": "Save raw responses", "tool": "BigQuery", "col": 5, "lane": "trunk", "phoneRow": 5, "showIn": ["new-data"]},
+    {"id": "merge", "kind": "step", "num": "6", "name": "Validate and merge", "tool": "Pydantic", "col": 6, "lane": "trunk", "phoneRow": 6, "showIn": ["new-data"]},
+    {"id": "export", "kind": "step", "num": "7", "name": "Export Parquet", "tool": "Polars", "col": 7, "lane": "trunk", "phoneRow": 7, "showIn": ["new-data"]},
+    {"id": "progress", "kind": "step", "num": "8", "name": "Save progress checkpoint", "tool": "BigQuery", "col": 8, "lane": "trunk", "phoneRow": 8, "showIn": ["new-data"]},
+    {"id": "pin", "kind": "step", "num": "9", "name": "Pin snapshot and fingerprint", "tool": "Python", "col": 9, "lane": "trunk", "phoneRow": 9, "showIn": ["nothing-new", "new-data"]},
+    {"id": "decide", "kind": "decision", "num": "10", "name": "New data or new code?", "tool": "Python", "col": 10, "lane": "trunk", "phoneRow": 10, "showIn": ["nothing-new", "new-data"]},
+    {"id": "stop", "kind": "step", "num": "A1", "name": "Stop: nothing new", "tool": "Python", "col": 11, "lane": "above", "phoneRow": 11, "phoneIndent": true, "showIn": ["nothing-new"]},
+    {"id": "exit", "kind": "step", "num": "A2", "name": "Release lock, exit", "tool": "BigQuery", "col": 12, "lane": "above", "phoneRow": 12, "phoneIndent": true, "showIn": ["nothing-new"]},
+    {"id": "guard", "kind": "step", "num": "11", "name": "Free-tier guard", "tool": "BigQuery API", "col": 11, "lane": "trunk", "phoneRow": 13, "canEndEarly": true, "showIn": ["new-data"]},
+    {"id": "load", "kind": "step", "num": "12", "name": "Load source tables", "tool": "BigQuery", "col": 12, "lane": "trunk", "phoneRow": 14, "canEndEarly": true, "showIn": ["new-data"]},
+    {"id": "dbt", "kind": "step", "num": "13", "name": "Build and test the models", "tool": "dbt Core", "col": 13, "lane": "trunk", "phoneRow": 15, "canEndEarly": true, "showIn": ["new-data"]},
+    {"id": "validate", "kind": "step", "num": "14", "name": "Validate the candidate", "tool": "BigQuery", "col": 14, "lane": "trunk", "phoneRow": 16, "canEndEarly": true, "showIn": ["new-data"]},
+    {"id": "retain", "kind": "step", "num": "15", "name": "Retain a release copy", "tool": "BigQuery", "col": 15, "lane": "trunk", "phoneRow": 17, "canEndEarly": true, "showIn": ["new-data"]},
+    {"id": "activate", "kind": "step", "num": "16", "name": "Switch the active release", "tool": "BigQuery", "col": 16, "lane": "trunk", "phoneRow": 18, "canEndEarly": true, "showIn": ["new-data"]},
+    {"id": "save", "kind": "step", "num": "17", "name": "Save state, release lock", "tool": "BigQuery", "col": 17, "lane": "trunk", "phoneRow": 19, "showIn": ["new-data"]},
+    {"id": "exit_ok", "kind": "end", "outcome": "ok", "name": "Run succeeds: exit 0", "tool": "Cloud Run", "col": 18, "lane": "trunk", "phoneRow": 20, "showIn": ["new-data"]},
+    {"id": "exit_fail", "kind": "end", "outcome": "fail", "name": "Run fails: exit 1, email", "tool": "Cloud Monitoring", "col": 18, "lane": "above", "phoneRow": 21, "phoneIndent": true, "showIn": ["new-data"]},
+    {"id": "ping", "kind": "step", "num": "18", "name": "Keep the app awake", "tool": "Cloud Scheduler", "col": 20, "lane": "above", "phoneRow": 22, "showIn": []},
+    {"id": "app", "kind": "step", "num": "19", "name": "Serve the dashboard on Render", "tool": "Plotly Dash", "col": 22, "lane": "trunk", "phoneRow": 30, "showIn": []},
+    {"id": "state", "kind": "data", "name": "Saved pipeline state", "tool": "BigQuery · _state", "col": 3, "lane": "below", "phoneRow": 24, "showIn": ["nothing-new", "new-data"], "here": {"lead": "Here, step 3 reads it.", "text": "The job takes the lock and unpacks the last saved checkpoint."}},
+    {"id": "source_raw", "kind": "data", "name": "Raw response archive", "tool": "BigQuery · _source", "col": 5, "lane": "below", "phoneRow": 25, "showIn": ["new-data"]},
+    {"id": "source_tables", "kind": "data", "name": "Snapshot input tables", "tool": "BigQuery · _source", "col": 12, "lane": "below", "phoneRow": 26, "showIn": ["new-data"]},
+    {"id": "scratch", "kind": "data", "name": "Build scratch area", "tool": "BigQuery · _scratch", "col": 13, "lane": "below", "phoneRow": 27, "showIn": ["new-data"]},
+    {"id": "reporting", "kind": "data", "name": "Released data", "tool": "BigQuery · _reporting", "col": 15, "span": 2, "lane": "below", "phoneRow": 28, "showIn": ["new-data"]},
+    {"id": "state_a", "kind": "data", "name": "Saved pipeline state", "tool": "BigQuery · _state", "col": 8, "lane": "below", "sameAs": "state", "showIn": ["new-data"], "here": {"lead": "Here, step 8 saves to it.", "text": "A progress checkpoint with the newly fetched data, written before the build starts. If the build later runs out of memory or time, the fetched data is kept."}},
+    {"id": "state_c", "kind": "data", "name": "Saved pipeline state", "tool": "BigQuery · _state", "col": 17, "lane": "below", "sameAs": "state", "showIn": ["new-data"], "here": {"lead": "Here, step 17 saves to it.", "text": "The final checkpoint, which adds the run’s outcome (fingerprint, published or failed, release ID), then the lock is given back. The next weekly run restores this checkpoint at step 3."}},
+    {"id": "api", "kind": "source", "badge": "API", "name": "Launch data source", "tool": "Launch Library 2 API", "col": 4, "lane": "outside", "phoneRow": 31, "showIn": ["new-data"]}
+  ],
+  "edges": [
+    {"from": "scheduler", "to": "job", "kind": "run", "showIn": ["nothing-new", "new-data"]},
+    {"from": "job", "to": "restore", "kind": "run", "showIn": ["nothing-new", "new-data"]},
+    {"from": "restore", "to": "ll2", "kind": "run", "showIn": ["new-data"]},
+    {"from": "ll2", "to": "raw", "kind": "run", "showIn": ["new-data"]},
+    {"from": "raw", "to": "merge", "kind": "run", "showIn": ["new-data"]},
+    {"from": "merge", "to": "export", "kind": "run", "showIn": ["new-data"]},
+    {"from": "export", "to": "progress", "kind": "run", "showIn": ["new-data"]},
+    {"from": "progress", "to": "pin", "kind": "run", "showIn": ["new-data"]},
+    {"from": "restore", "to": "pin", "kind": "run", "shortcut": true, "label": "No data refresh due", "showIn": ["nothing-new", "new-data"]},
+    {"from": "pin", "to": "decide", "kind": "run", "showIn": ["nothing-new", "new-data"]},
+    {"from": "decide", "to": "stop", "kind": "run", "showIn": ["nothing-new"]},
+    {"from": "stop", "to": "exit", "kind": "run", "showIn": ["nothing-new"]},
+    {"from": "decide", "to": "guard", "kind": "run", "showIn": ["new-data"]},
+    {"from": "guard", "to": "load", "kind": "run", "showIn": ["new-data"]},
+    {"from": "load", "to": "dbt", "kind": "run", "showIn": ["new-data"]},
+    {"from": "dbt", "to": "validate", "kind": "run", "showIn": ["new-data"]},
+    {"from": "validate", "to": "retain", "kind": "run", "showIn": ["new-data"]},
+    {"from": "retain", "to": "activate", "kind": "run", "showIn": ["new-data"]},
+    {"from": "activate", "to": "save", "kind": "run", "showIn": ["new-data"]},
+    {"from": "save", "to": "exit_ok", "kind": "run", "showIn": ["new-data"]},
+    {"from": "save", "to": "exit_fail", "kind": "run", "showIn": ["new-data"]},
+    {"from": "state", "to": "restore", "kind": "data", "label": "unpack", "showIn": ["nothing-new", "new-data"]},
+    {"from": "api", "to": "ll2", "kind": "data", "label": "HTTPS GET", "labelAlways": true, "showIn": ["new-data"]},
+    {"from": "raw", "to": "source_raw", "kind": "data", "label": "1 row each", "showIn": ["new-data"]},
+    {"from": "progress", "to": "state_a", "kind": "data", "showIn": ["new-data"]},
+    {"from": "load", "to": "source_tables", "kind": "data", "showIn": ["new-data"]},
+    {"from": "dbt", "to": "scratch", "kind": "data", "showIn": ["new-data"]},
+    {"from": "retain", "to": "reporting", "kind": "data", "showIn": ["new-data"]},
+    {"from": "activate", "to": "reporting", "kind": "data", "showIn": ["new-data"]},
+    {"from": "save", "to": "state_c", "kind": "data", "showIn": ["new-data"]},
+    {"from": "reporting", "to": "app", "kind": "data", "label": "pointer, manifest, 11 tables", "labelAlways": true, "route": {"depth": 28, "shift": -18}, "showIn": []},
+    {"from": "source_tables", "to": "app", "kind": "data", "label": "launch names", "labelAlways": true, "route": {"depth": 50, "shift": 18}, "showIn": []},
+    {"from": "ping", "to": "app", "kind": "call", "note": "GET /healthz every five minutes", "kindLabel": "HTTP call", "showIn": []}
+  ],
+  "groups": [
+    {"label": "Google Cloud Platform (GCP)", "nodes": ["scheduler", "job", "restore", "ll2", "raw", "merge", "export", "progress", "pin", "decide", "stop", "exit", "guard", "load", "dbt", "validate", "retain", "activate", "save", "exit_ok", "exit_fail", "ping", "state", "source_raw", "state_a", "source_tables", "scratch", "reporting", "state_c"], "pad": {"wide": [36, 64, 84], "phone": [30, 24, 24]}, "showIn": "all"},
+    {"label": "Cloud Run job · one execution", "code": "sla-pipeline", "nodes": ["job", "restore", "ll2", "raw", "merge", "export", "progress", "pin", "decide", "stop", "exit", "guard", "load", "dbt", "validate", "retain", "activate", "save", "exit_ok", "exit_fail"], "pad": {"wide": 30, "phone": 0}, "only": "wide", "showIn": ["nothing-new", "new-data"]},
+    {"label": "Collect · only when a refresh is due", "nodes": ["ll2", "raw", "merge", "export", "progress"], "pad": {"wide": 13, "phone": 10}, "showIn": ["new-data"]},
+    {"label": "Dagster job", "code": "warehouse_release_job", "nodes": ["load", "dbt", "validate", "retain", "activate"], "pad": {"wide": 13, "phone": 10}, "showIn": ["new-data"]},
+    {"label": "BigQuery datasets", "nodes": ["state", "source_raw", "source_tables", "scratch", "reporting"], "pad": {"wide": 0, "phone": 10}, "only": "phone", "showIn": "all"}
+  ],
+  "details": {
+    "scheduler": {
+      "heading": "Cloud Scheduler starts the week",
+      "tools": [
+        "Cloud Scheduler",
+        "cron",
+        "Cloud Run Admin API",
+        "IAM service account"
+      ],
+      "what": "A cron job fires every Sunday at 04:00 Paris time and asks Cloud Run to start the pipeline job. Nothing else happens until it fires.",
+      "facts": [
+        "Job `sla-pipeline-schedule`, cron `0 4 * * 0` in the Europe/Paris time zone, so it follows summer and winter time.",
+        "It sends an authenticated `POST` to the Cloud Run Admin API (`jobs/sla-pipeline:run`) as the service account `sla-scheduler`, which may only start this one job.",
+        "No retries: a retry could start a second execution, and the next scheduled run is soon enough.",
+        "It uses one of the three free Cloud Scheduler jobs on the billing account. The Render health ping (step 18) uses another."
+      ],
+      "fails": "If Scheduler cannot start the job, a Cloud Monitoring alert policy for scheduler errors emails the owner.",
+      "files": [
+        "infra/terraform/pipeline_schedule.tf",
+        "infra/terraform/monitoring.tf"
+      ]
+    },
+    "job": {
+      "heading": "Cloud Run job runs the pipeline container",
+      "tools": [
+        "Cloud Run jobs",
+        "Docker",
+        "Artifact Registry",
+        "Cloud Build",
+        "Python 3.12",
+        "uv"
+      ],
+      "what": "A one-off container starts, runs the whole weekly pipeline and exits. Its disk does not survive the run, so everything it needs is restored from BigQuery in the next step.",
+      "facts": [
+        "1 CPU, 4 GiB of memory, a 1 hour limit, no automatic retries, one task at a time. It runs as the service account `sla-worker`.",
+        "The image `ll2-worker:<tag>` is stored in Artifact Registry (repository `space-launch-atlas`, europe-west1). `scripts/cloud_build_worker.py` builds it with Cloud Build, and the build fails if the code cannot be imported or `dbt parse` fails.",
+        "It starts `python -m launch_atlas.cloud_pipeline`. Settings arrive as environment variables: project, location, dataset prefix, `PIPELINE_PUBLISH` and `BIGQUERY_FREE_TIER_SCOPE`.",
+        "Exit code 0 means the run is fine. Exit code 1 makes the execution show as failed (see Exit 1 at the end of the map)."
+      ],
+      "fails": "A timeout, an out-of-memory kill or a crash shows as a failed execution, and Cloud Monitoring emails the alert.",
+      "files": [
+        "Dockerfile.worker",
+        "infra/terraform/worker.tf",
+        "scripts/cloud_build_worker.py",
+        "pipelines/launch_atlas/cloud_pipeline.py"
+      ]
+    },
+    "restore": {
+      "heading": "Restore the saved state from BigQuery",
+      "tools": [
+        "BigQuery",
+        "SQLite",
+        "zip checkpoint"
+      ],
+      "what": "The container starts empty, so the job takes a lock on the saved state and unpacks it into `/tmp/data`. The saved state is what lets a weekly job continue where the last one stopped.",
+      "facts": [
+        "It lives in the dataset `space_launch_atlas_state`: one control row (lock owner, active slot, completed slot) and the state bundle cut into 2 MiB chunks.",
+        "Taking the lock is a compare-and-swap on the control row. If an owner is already recorded, the job stops with ‘Hosted state is owned’.",
+        "The bundle is checked against its SHA-256 before it is unpacked. It holds the SQLite database, the worker state, the request ledger (`quota.json`), raw response runs, snapshots and the active Parquet export.",
+        "If the saved worker says the next refresh is not due, steps 4 to 8 are skipped (the arc over them on the map)."
+      ],
+      "fails": "A run that dies without saving keeps the lock, and later runs refuse to start. Confirm that no execution is running, wait one hour, then release the owner with `cloud_pipeline release-owner`.",
+      "files": [
+        "pipelines/launch_atlas/warehouse/worker_checkpoint.py",
+        "pipelines/launch_atlas/cloud_pipeline.py (run_pipeline)"
+      ]
+    },
+    "ll2": {
+      "heading": "Call the Launch Library 2 API",
+      "tools": [
+        "httpx",
+        "Launch Library 2 API 2.3.0",
+        "Pydantic"
+      ],
+      "what": "When a refresh is due, the worker plans its requests, freezes the plan, then fetches pages from Launch Library 2 within the shared hourly allowance.",
+      "facts": [
+        "Three request streams: launches of the last 30 days, launches of the next 90 days, and corrections (anything updated since the last run, with 48 hours of overlap, in windows of at most 30 days).",
+        "Always `mode=detailed` with 50 results per page. Only orbital launches are requested, except in the corrections stream.",
+        "Hard limit of 15 requests per rolling hour, recorded in `quota.json`. One tick makes at most 8 requests, one run makes at most 6 ticks, and a throttle is waited out for up to 25 minutes in total.",
+        "Only known paths and query parameters are allowed, pagination links must stay on the same host, and no API key is used."
+      ],
+      "fails": "Three consecutive failures block the worker until someone reviews the raw evidence and runs `cloud_pipeline resume`. A refresh that is unfinished when the time budget ends makes the execution fail and continues at the next run.",
+      "files": [
+        "pipelines/launch_atlas/worker.py",
+        "pipelines/launch_atlas/windows.py",
+        "pipelines/launch_atlas/clients/ll2.py",
+        "pipelines/launch_atlas/pipeline.py"
+      ]
+    },
+    "raw": {
+      "heading": "Keep every raw response",
+      "tools": [
+        "gzip",
+        "SHA-256",
+        "BigQuery"
+      ],
+      "what": "Each HTTP response is stored unchanged before anything is interpreted, so results can be replayed and checked later.",
+      "facts": [
+        "On disk: `raw/ll2/<run-id>/response-*.json.gz` plus a `manifest.json` with the SHA-256 of the original bytes, the query, timestamps, HTTP status and pagination.",
+        "In BigQuery: one row per response in `space_launch_atlas_source.ll2_raw_response_pages`, partitioned by day, clustered by run ID and source, and protected from deletion by Terraform.",
+        "Network failures that produced no response are not archived."
+      ],
+      "fails": "A parser or validation failure is fixed in code and then replayed from the saved raw data.",
+      "files": [
+        "pipelines/launch_atlas/pipeline.py (ingest)",
+        "pipelines/launch_atlas/warehouse/raw_json.py",
+        "infra/terraform/schemas/ll2_raw_response_pages.json"
+      ]
+    },
+    "merge": {
+      "heading": "Validate and merge into state",
+      "tools": [
+        "Pydantic",
+        "SQLite",
+        "Python"
+      ],
+      "what": "Complete windows are parsed, checked and merged into the local database. It keeps the current record of each launch and the history of accepted changes.",
+      "facts": [
+        "Source status IDs map to not yet launched, success, failure, partial failure, or launched with outcome unresolved. Any other ID fails the run’s quality check.",
+        "A date precision ID is accepted only when its name matches (second up to year). A missing or unsupported precision stays unknown.",
+        "Kept in `state/launch_atlas.sqlite`: current records, every accepted change as an observation event, record sightings, conflicts and plan windows.",
+        "An unresolved conflict stops the worker."
+      ],
+      "fails": "A conflict or a new source status blocks the worker. The live release is not affected.",
+      "files": [
+        "pipelines/launch_atlas/normalize.py",
+        "pipelines/launch_atlas/observations.py",
+        "pipelines/launch_atlas/storage/state.py"
+      ]
+    },
+    "export": {
+      "heading": "Export validated Parquet",
+      "tools": [
+        "Polars",
+        "Parquet"
+      ],
+      "what": "The database is written out as immutable Parquet files, one set per revision, with a quality report and checksums.",
+      "facts": [
+        "Output goes to `exports/generations/<id>/`. The pointer `exports/active.json` moves to the new generation only if its checks pass.",
+        "Eleven tables of the export are loaded into BigQuery in step 12: launch records, providers, vehicle configurations, vehicle families, the configuration-to-family bridge, launch sites, pads, stage flights, launch observations, launch attempts and the upcoming schedule."
+      ],
+      "fails": "If the quality check fails, the pointer stays on the previous generation.",
+      "files": [
+        "pipelines/launch_atlas/storage/exports.py"
+      ]
+    },
+    "progress": {
+      "heading": "Save a progress checkpoint",
+      "tools": [
+        "BigQuery",
+        "zip checkpoint"
+      ],
+      "what": "When a refresh is complete and the worker state changed, the job saves the new state to BigQuery right away, before any warehouse work starts.",
+      "facts": [
+        "Purpose: accepted source data survives even if the build step later runs out of memory or time.",
+        "The worker now waits for its next refresh: seven days minus 12 hours, so a weekly run is never a minute early and skipped for a week.",
+        "It uses the same checkpoint format and lock as step 3."
+      ],
+      "fails": "If the job lost its lock, it raises and stops. It never overwrites another run’s state.",
+      "files": [
+        "pipelines/launch_atlas/cloud_pipeline.py (run_pipeline)"
+      ]
+    },
+    "pin": {
+      "heading": "Pin an input snapshot and fingerprint it",
+      "tools": [
+        "Python",
+        "SHA-256",
+        "JSON"
+      ],
+      "what": "The job writes a snapshot file that describes exactly what a build would use, then reduces it to one fingerprint.",
+      "facts": [
+        "The snapshot lists the state revision, the Parquet files with hashes and row counts, coverage dates, and a hash of the transformation code: `pyproject.toml`, `uv.lock` and every `.py`, `.sql`, `.yml`, `.yaml`, `.jinja` and `.md` file under `pipelines/launch_atlas` and `models`.",
+        "The fingerprint leaves out generated IDs and the Git commit. A code change alone therefore changes it.",
+        "This step runs whenever the saved worker is waiting for its next weekly refresh, including runs that skipped fetching."
+      ],
+      "files": [
+        "pipelines/launch_atlas/storage/snapshots.py",
+        "pipelines/launch_atlas/warehouse/guards.py (warehouse_input_fingerprint)"
+      ]
+    },
+    "decide": {
+      "heading": "Is there anything new to build?",
+      "tools": [
+        "Python",
+        "fingerprint comparison"
+      ],
+      "what": "The job compares the new fingerprint with two references. If both match, there is nothing new to load, and the run ends without touching the warehouse.",
+      "facts": [
+        "Reference 1: the last input the pipeline handled. Same and already published means up to date. Same but the build had failed means held after failure: it is not retried on its own and the run exits with code 1.",
+        "Reference 2: the input snapshot of the live release. Same means it is already published.",
+        "A different fingerprint means new data or new code, and the build branch runs. After the first scheduled run of a new code version this happens even when no refresh was due."
+      ],
+      "files": [
+        "pipelines/launch_atlas/cloud_pipeline.py (update_release)"
+      ]
+    },
+    "stop": {
+      "heading": "Stop: nothing new",
+      "tools": [
+        "Python"
+      ],
+      "what": "Nothing is loaded, no dbt build runs, no BigQuery query is spent on building, and the live release stays as it is. The dashboard keeps showing the same data.",
+      "facts": [
+        "The result is recorded as `up_to_date`, or as `published` when the live release already matches the input.",
+        "This is the path of a run where no refresh is due and the code is unchanged, for example a manual re-run."
+      ],
+      "files": [
+        "pipelines/launch_atlas/cloud_pipeline.py (update_release)"
+      ]
+    },
+    "exit": {
+      "heading": "Release the lock and exit",
+      "tools": [
+        "BigQuery",
+        "Cloud Run exit code"
+      ],
+      "what": "The saved state did not change (ignoring the heartbeat time), so the job gives the lock back without writing a new bundle. The execution then ends with exit code 0, or with 1 when the result is held after failure (see step 10) or deferred (see step 11).",
+      "facts": [
+        "No new checkpoint is written, so no extra storage is used."
+      ],
+      "fails": "If the job lost its lock, it raises an error instead of overwriting another run’s state.",
+      "files": [
+        "pipelines/launch_atlas/cloud_pipeline.py (run_pipeline, exit_code)"
+      ]
+    },
+    "guard": {
+      "heading": "Free-tier guard",
+      "tools": [
+        "BigQuery jobs API",
+        "Cloud Quotas"
+      ],
+      "what": "Before spending any query allowance, the job checks that there is room.",
+      "facts": [
+        "The free-tier scope must be confirmed (`BIGQUERY_FREE_TIER_SCOPE=single-project-confirmed`). Otherwise the run is deferred.",
+        "Bytes billed this month plus a 20 GiB reserve must stay under the 1 TiB free monthly query allowance.",
+        "Stored bytes plus a 1 GiB reserve must stay under the 10 GiB free storage allowance.",
+        "Separately, a project-wide custom quota of 0.03 TiB of queries per day is declared in Terraform."
+      ],
+      "fails": "A deferred run skips the build and ends with exit code 1, which emails the owner. Nothing is built.",
+      "files": [
+        "pipelines/launch_atlas/warehouse/guards.py",
+        "infra/terraform/quota.tf"
+      ]
+    },
+    "load": {
+      "heading": "Load the source tables",
+      "tools": [
+        "BigQuery load jobs",
+        "Parquet",
+        "Dagster"
+      ],
+      "what": "The 11 Parquet tables of the pinned snapshot are loaded into BigQuery under snapshot-specific names, so a build always reads one consistent input.",
+      "facts": [
+        "Steps 12 to 16 form one Dagster job, `warehouse_release_job`: acquire accepted inputs, pin, load, build and validate, retain, activate. Each step is an op that depends on the one before it. The job runs in the same container, with no Dagster server.",
+        "Tables are named `sla_<snapshot hash>_<table>` in `space_launch_atlas_source` and are never overwritten. Old ones are kept.",
+        "Before loading, the job re-checks that accepted launch data exists and pins the snapshot again."
+      ],
+      "fails": "If any step of the Dagster job fails, the later steps do not run, so nothing is written or activated after a failure. A `failure.json` summary without credentials is left behind, and the build is held for that fingerprint until a person reviews it.",
+      "files": [
+        "pipelines/launch_atlas/warehouse/loading.py",
+        "pipelines/launch_atlas/warehouse/orchestration.py",
+        "pipelines/launch_atlas/warehouse/runner.py"
+      ]
+    },
+    "dbt": {
+      "heading": "Build and test the models with dbt",
+      "tools": [
+        "dbt Core",
+        "dbt-bigquery",
+        "BigQuery SQL"
+      ],
+      "what": "dbt turns the source tables into the reporting tables and runs its tests in the same command. Everything goes into a scratch dataset first.",
+      "facts": [
+        "11 staging models, 11 core models and 9 marts are written to `space_launch_atlas_scratch`, with names prefixed `sla_candidate_<run>_`. Tables there expire after 7 days.",
+        "Each query is capped at 100 MB billed. Tests include schema tests in YAML, singular SQL tests, and checks that every row belongs to the requested snapshot.",
+        "The candidate is rejected unless every enabled model and test ran and passed, at least one test ran, and the code hash did not change during the build."
+      ],
+      "fails": "The build is recorded as failed for that fingerprint and held. It is not retried until a person reviews it and resumes. The live release is untouched.",
+      "files": [
+        "models/ (staging, core, marts, tests, macros)",
+        "pipelines/launch_atlas/warehouse/runner.py"
+      ]
+    },
+    "validate": {
+      "heading": "Validate the candidate",
+      "tools": [
+        "BigQuery SQL",
+        "SHA-256"
+      ],
+      "what": "Checks on the candidate tables before anything becomes visible.",
+      "facts": [
+        "15 reporting tables are required. Each gets a row count and a content hash, and every row must belong to this snapshot.",
+        "Row counts are compared with the live release. A change of more than 10% (or 5 rows, whichever is larger) rejects the candidate.",
+        "With publication switched off (`PIPELINE_PUBLISH=false`), the job stops here and records `candidate_built`."
+      ],
+      "fails": "A rejected candidate is never copied into the reporting dataset. Investigate the change; do not just raise the threshold.",
+      "files": [
+        "pipelines/launch_atlas/warehouse/releases.py",
+        "pipelines/launch_atlas/warehouse/reporting.py"
+      ]
+    },
+    "retain": {
+      "heading": "Retain a copy of the release",
+      "tools": [
+        "BigQuery tables",
+        "BigQuery views"
+      ],
+      "what": "The validated rows are copied into permanent tables tagged with a new release ID, so a release does not depend on scratch tables that expire.",
+      "facts": [
+        "The release ID looks like `sla-release-v1-<24 hex digits>`. Its manifest records the snapshot, the dbt run hashes, the row counts and the test count.",
+        "Rows go into `retained_<table>` in `space_launch_atlas_reporting`, inserted only if that release ID is not there yet, so a repeat is safe.",
+        "One view per table joins the retained rows with the `active_release` pointer and the manifest, so a SQL reader sees only the active, validated release. The copies are re-hashed afterwards.",
+        "Earlier releases stay in place and are rollback targets."
+      ],
+      "fails": "If a copy does not match its manifest, the release is rejected before the pointer moves.",
+      "files": [
+        "pipelines/launch_atlas/warehouse/reporting.py",
+        "pipelines/launch_atlas/warehouse/bigquery_releases.py"
+      ]
+    },
+    "activate": {
+      "heading": "Switch the active release",
+      "tools": [
+        "BigQuery",
+        "compare-and-swap pointer"
+      ],
+      "what": "This is the one step that changes what the dashboard shows. The single-row `active_release` pointer moves to the new release ID.",
+      "facts": [
+        "Compare-and-swap: the pointer moves only if it still holds the release ID the job read at the start. Otherwise the publish is refused as stale.",
+        "The manifest and the pointer are committed together, so no half-published state is visible.",
+        "Rolling back is the same move toward an earlier retained release (`warehouse-rollback`)."
+      ],
+      "fails": "If anything earlier fails, the pointer is never touched, so the last good release keeps serving.",
+      "files": [
+        "pipelines/launch_atlas/warehouse/releases.py (publish_candidate, rollback_release)",
+        "pipelines/launch_atlas/warehouse/bigquery_releases.py"
+      ]
+    },
+    "save": {
+      "heading": "Save state and release the lock",
+      "tools": [
+        "BigQuery",
+        "zip checkpoint"
+      ],
+      "what": "The job records the outcome (fingerprint, published or failed, release ID) in the worker state, saves a new checkpoint and gives the lock back. A build that failed ends here too, with the failure recorded.",
+      "facts": [
+        "The commit succeeds only for the lock owner. Only the new and the previous checkpoint are kept.",
+        "Exit code 1 if publication failed, was held or deferred, or the refresh is unfinished. Otherwise 0."
+      ],
+      "fails": "A lost lock raises an error instead of overwriting another run’s state.",
+      "files": [
+        "pipelines/launch_atlas/cloud_pipeline.py (run_pipeline, exit_code)"
+      ]
+    },
+    "exit_ok": {
+      "heading": "Exit 0: the run succeeded",
+      "tools": [
+        "Cloud Run exit code"
+      ],
+      "what": "The execution ends as successful and Cloud Monitoring stays quiet.",
+      "facts": [
+        "Exit 0 means the refresh is finished (or was not due) and no build was held, deferred or failed. With publication switched off, a candidate that was built and validated also exits 0.",
+        "A successful execution does not prove that new data arrived: a run with nothing new also exits 0."
+      ],
+      "files": [
+        "pipelines/launch_atlas/cloud_pipeline.py (exit_code)"
+      ]
+    },
+    "exit_fail": {
+      "heading": "Exit 1: the run needs a person",
+      "tools": [
+        "Cloud Run exit code",
+        "Cloud Monitoring",
+        "email notification channel"
+      ],
+      "what": "An exit code of 1, a timeout or a crash makes Cloud Run mark the execution as failed. A Cloud Monitoring alert policy then emails the owner.",
+      "facts": [
+        "Exit 1 when the publication ended as failed, held after failure or deferred, or when the refresh is unfinished (waiting for quota, blocked, or out of time).",
+        "A second policy covers ‘the scheduler could not start the job’.",
+        "Alerts do not report successful runs, and they cannot notice a week in which nothing logged anything.",
+        "In every failure case the previous release stays live."
+      ],
+      "files": [
+        "infra/terraform/monitoring.tf",
+        "pipelines/launch_atlas/cloud_pipeline.py (exit_code)"
+      ]
+    },
+    "state": {
+      "heading": "BigQuery dataset `_state`",
+      "tools": [
+        "BigQuery"
+      ],
+      "what": "The pipeline’s memory between weekly runs. It holds the lock and the saved checkpoint, so a fresh container can continue exactly where the last one stopped.",
+      "facts": [
+        "Full name `space_launch_atlas_state`. Terraform protects every dataset against deletion.",
+        "A control row records the lock owner and the slot number. Checkpoints are stored as 2 MiB chunks, newest plus previous.",
+        "Read in step 3, written in steps 8 and 17, and handed back unchanged in step A2.",
+        "In Terraform, only the worker service account is granted write access to it."
+      ],
+      "files": [
+        "pipelines/launch_atlas/warehouse/worker_checkpoint.py",
+        "infra/terraform/main.tf"
+      ]
+    },
+    "api": {
+      "heading": "Launch Library 2 API",
+      "tools": [
+        "REST",
+        "JSON",
+        "The Space Devs"
+      ],
+      "what": "The only data source of release 1: a community-maintained launch database. It is not an independently verified census.",
+      "facts": [
+        "Production base `https://ll.thespacedevs.com/2.3.0/`. Endpoints used: `launches/previous/` and `launches/upcoming/`.",
+        "Allowance: 15 requests per hour without a token. The client enforces the limit itself.",
+        "The terms allow derived uses, ask for attribution and disclaim accuracy. Images are not downloaded."
+      ],
+      "files": [
+        "docs/data_sources.md",
+        "pipelines/launch_atlas/clients/ll2.py"
+      ]
+    },
+    "source_raw": {
+      "heading": "BigQuery `_source`: raw response archive",
+      "tools": [
+        "BigQuery"
+      ],
+      "what": "The permanent copy of every response the API sent, kept so any result can be replayed.",
+      "facts": [
+        "Table `ll2_raw_response_pages`: one row per HTTP response with the exact bytes, the checksum and the request details.",
+        "Partitioned by day, clustered by run ID and source, and protected from deletion in Terraform.",
+        "Written in step 5."
+      ],
+      "files": [
+        "infra/terraform/main.tf",
+        "pipelines/launch_atlas/warehouse/raw_json.py"
+      ]
+    },
+    "source_tables": {
+      "heading": "BigQuery `_source`: snapshot tables",
+      "tools": [
+        "BigQuery"
+      ],
+      "what": "The 11 input tables of each snapshot that was ever built, named after the snapshot.",
+      "facts": [
+        "dbt reads them through `models/staging/sources.yml` and filters to the pinned snapshot.",
+        "The dashboard also reads launch names from `..._launch_record_current` of the live snapshot, so old snapshot tables cannot simply be pruned while a rollback to that release is possible.",
+        "Old snapshot tables are never deleted today. ROADMAP.md tracks how fast they grow against the free storage allowance."
+      ],
+      "files": [
+        "models/staging/sources.yml",
+        "pipelines/launch_atlas/app/data.py (edition_sql)"
+      ]
+    },
+    "scratch": {
+      "heading": "BigQuery `_scratch`",
+      "tools": [
+        "BigQuery"
+      ],
+      "what": "Where a candidate release is built and checked before it is retained.",
+      "facts": [
+        "Tables expire after seven days.",
+        "When the pipeline runs dbt, all three layers (staging, core, marts) are pointed at this dataset. The `_staging`, `_core` and `_marts` datasets exist in Terraform, but this path does not write to them."
+      ],
+      "files": [
+        "pipelines/launch_atlas/warehouse/runner.py (DbtBuilder)",
+        "infra/terraform/main.tf"
+      ]
+    },
+    "reporting": {
+      "heading": "BigQuery `_reporting`: the released data",
+      "tools": [
+        "BigQuery"
+      ],
+      "what": "The dataset the public dashboard reads its figures from. Launch names come from the `_source` snapshot tables instead.",
+      "facts": [
+        "`retained_<table>` tables hold every retained release, tagged with the release ID.",
+        "`release_manifest` records each validated release. `active_release` is the one-row pointer to the live one.",
+        "Views over the retained tables show only the active release.",
+        "The app reads 11 of the 15 retained tables. `mart_stage_flight`, `mart_schedule_movement`, `core_dim_launch_site` and `core_dim_pad` are retained but not read by the app."
+      ],
+      "files": [
+        "pipelines/launch_atlas/warehouse/reporting.py",
+        "pipelines/launch_atlas/app/data.py"
+      ]
+    },
+    "app": {
+      "heading": "Dash app on Render, the public dashboard",
+      "tools": [
+        "Plotly Dash",
+        "Flask",
+        "Gunicorn",
+        "Render (free plan)",
+        "GitHub Actions"
+      ],
+      "what": "The dashboard never writes to BigQuery. When a visitor opens it, or presses Reload latest release, it loads whatever release the pointer names.",
+      "facts": [
+        "It reads the `active_release` pointer and the release manifest (no query scan), checks that they name one validated, non-preview release, then runs one SELECT over the 11 retained tables it uses, plus the launch names of that snapshot. A dry run comes first and the query is capped at 250 MB.",
+        "It rejects the load if row counts differ from the manifest or rows come from mixed snapshots. Up to 8 releases are kept in memory.",
+        "Five pages: Overview, Providers and vehicles, Spaceports, Reuse and landings, Upcoming and coverage.",
+        "It signs in as `sla-render-reader` with a read-only scope. The key file is a Render secret.",
+        "`render.yaml`: Python web service in Frankfurt, one Gunicorn worker with four threads, health path `/healthz`. It deploys automatically once the GitHub checks pass."
+      ],
+      "fails": "If BigQuery cannot be read (daily quota reached, sign-in problem), the page cannot load data. There is no fallback to sample data.",
+      "files": [
+        "render.yaml",
+        "pipelines/launch_atlas/app/data.py",
+        "pipelines/launch_atlas/app/main.py",
+        "pipelines/launch_atlas/app/views.py"
+      ]
+    },
+    "ping": {
+      "heading": "Health ping keeps the app awake",
+      "tools": [
+        "Cloud Scheduler",
+        "HTTP GET"
+      ],
+      "what": "Render’s free plan sleeps without traffic. A Cloud Scheduler job requests `/healthz` every five minutes.",
+      "facts": [
+        "Job `sla-render-keepalive` runs at minutes 4, 9, 14 and so on of every hour (UTC), with one retry.",
+        "`/healthz` returns `ok` and does no BigQuery work. A successful ping proves only that the process is up.",
+        "This job is independent of the weekly pipeline.",
+        "A GitHub Actions workflow can send the same request. It is kept disabled as a standby, because GitHub’s scheduled runs arrived hours apart (decision 076 in `docs/decisions.md`)."
+      ],
+      "files": [
+        "infra/terraform/render_keepalive.tf",
+        ".github/workflows/render-keepalive.yml"
+      ]
+    }
+  }
+}

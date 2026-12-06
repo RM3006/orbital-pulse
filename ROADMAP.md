@@ -1,6 +1,6 @@
 # Roadmap
 
-Last updated: 2026-12-05.
+Last updated: 2026-12-06.
 
 This is the only place for current status and next actions. Earlier dated run reports are in
 Git history: `git show dcf762f:ROADMAP.md`.
@@ -20,7 +20,9 @@ Git history: `git show dcf762f:ROADMAP.md`.
 Steps 0 to 5 deliver release 1; Step 6 is release 2.
 
 Maintenance outside the numbered Steps: the Claude Code setup and the documentation
-cleanup are complete and were merged into `main` on 2026-11-29.
+cleanup are complete and were merged into `main` on 2026-11-29. The interactive
+[pipeline map](docs/pipeline-map.html) of the weekly run, built from `docs/pipeline-map/`, was
+added on 2026-12-06 (decision 092).
 
 ## Current state
 
@@ -85,6 +87,12 @@ Each cloud step needs approval.
 
 - Once this setup has proved itself, extract its general parts into a starter template for
   other projects.
+
+### Pipeline map
+
+- Link the [pipeline map](docs/pipeline-map.html) from the README and the dashboard. GitHub
+  shows an HTML file as source code, so the page first needs a place that serves it, such as
+  GitHub Pages.
 
 ### Next release publication
 
