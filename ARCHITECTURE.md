@@ -178,7 +178,7 @@ needed: a held publication, a blocked worker or an unfinished refresh.
 
 Ownership has no timeout and nothing takes over from a dead run, because a source request may
 have been made and not recorded. A person releases the owner after reading the log. Saved
-state is one bundle of about 107 MiB, with limits of 256 MiB compressed and 768 MiB restored.
+state is one bundle, with limits of 256 MiB compressed and 768 MiB restored.
 
 ## Dashboard
 

@@ -74,9 +74,8 @@ release stays active.
 
 **Stack:** Python 3.12, uv, httpx, Pydantic, Polars, SQLite, Parquet, BigQuery, dbt Core,
 Dagster, Plotly Dash with custom HTML/CSS, Terraform, Render and GitHub Actions.
-Google Cloud Scheduler sends the hosted app a health request. A Cloud Run job for the whole
-path from the API to the dashboard is built in this repository; the
-[roadmap](ROADMAP.md) says whether it is deployed and scheduled. The Google Cloud billing
+Google Cloud Scheduler sends the hosted app a health request. A Cloud Run job runs the whole
+path from the API to the dashboard once a week, on Sundays. The Google Cloud billing
 account is paid, and the project is designed to stay within the free monthly allowances.
 
 ## Try it offline

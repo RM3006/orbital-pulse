@@ -603,6 +603,9 @@ Use `--run-id <id>` instead of `--all-runs` for selected runs; repeat it as need
 
 ### Guarded daily warehouse check
 
+> The [cloud pipeline](#cloud-pipeline) replaces this task, which is disabled. **Do not
+> install or run it** while the cloud holds the live state.
+
 The check publishes only when the worker is waiting for its weekly run, the input changed,
 the scope is confirmed and the monthly allowances keep 20 GiB of query and 1 GiB of storage
 in reserve. It writes a log in `data/warehouse/schedule/`.
@@ -1033,6 +1036,10 @@ new image, set `TF_VAR_worker_image_uri` to the printed address and apply; the j
 it from the next execution.
 
 ### Deploy for the first time
+
+The first deployment followed these steps on 2026-12-02. Its first execution stopped
+because the seed copy lacked the raw manifests; step 3 now warns about that. The
+[Roadmap](../ROADMAP.md) has the results.
 
 1. Back up and verify the local data. This copies files inside the ignored `data`
    folder only; it leaves out replay audit copies and lock files, and copies the database

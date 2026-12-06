@@ -45,11 +45,11 @@ earlier records and not checked again against the live service.
 | Public app | Shows "Data as of 2 Dec 2026", 281 attempts so far in 2026, compared through 1 December. The reload button works | Checked 2026-12-02 |
 | Saved state and archive | Hosted state is unowned at completed slot 0, with two saved copies of about 88 MiB. The raw-response archive has 336 rows, 7 from the cloud run | Checked 2026-12-02 |
 | Local data and backup | Local data is at revision 223, schema 4, and now behind the cloud: keep it as a spare. `data/backups/2026-12-02-before-cloud/` holds 879 MiB; its files and database match the source (checked 2026-12-02) | Checked 2026-12-02 |
-| Pipeline image | The job runs `ll2-worker:pipeline-20261204-1613` (256 MB), built from `main` at `66e1ab0` (the merge of pull request #9). The image records that commit as `SOURCE_COMMIT`. It is the only image stored: the previous one, `pipeline-20261202-2310`, was deleted on 2026-12-05. Google may still report the old total until it clears deleted layers. The image ran successfully on 2026-12-06 | Checked 2026-12-06 |
+| Pipeline image | The job runs `ll2-worker:pipeline-20261204-1613` (256 MB), built from `main` at `66e1ab0` (the merge of pull request #9). The image records that commit as `SOURCE_COMMIT`. It is the only image stored: the previous one, `pipeline-20261202-2310`, was deleted on 2026-12-05. Google may still report the old total until it clears deleted layers. The image ran successfully on 2026-12-06. It predates the rename to Orbital Pulse (decision 096), so the job still sends the old User-Agent until the image is rebuilt from a later `main`. It is kept for the 13 December run | Checked 2026-12-06 |
 | Terraform state | In the versioned bucket `<project-id>-terraform-state` (`europe-west1`, public access blocked, 10 older versions kept), moved there on 2026-12-06 (decision 093). A plan right after the move showed no changes. The local state file is now empty; its last content stays in the local backup file as a spare | Checked 2026-12-06 |
 | Cloud Scheduler | Two jobs: the dashboard health request and the weekly pipeline run | Checked 2026-12-03 |
 | GitHub | Pull request #9 (`feat/cloud-pipeline`) is merged into `main` at `66e1ab0`. It carried the validator fix and all the cloud pipeline work. Its six checks, Linux, Windows and Terraform for the push and for the pull request, passed on 2026-12-04. Since 2026-12-06 `main` is protected (decision 094), the 13 merged work branches are deleted, and the About box links the live app with nine topics | Checked 2026-12-06 |
-| CI Terraform job | In `ci.yml`: format, validation and 18 mocked tests on Linux, with no settings file or credentials. Every step passed on GitHub in pull request #9, and in a clean local copy | Checked 2026-12-04 |
+| CI Terraform job | In `ci.yml`: format, validation and 17 mocked tests on Linux, with no settings file or credentials. Every step passed on GitHub in pull request #9, and in a clean local copy | Checked 2026-12-04 |
 | Windows tasks `OrbitalPulse-LL2` and `OrbitalPulse-Warehouse` | Disabled. The cloud job replaces them | Checked 2026-11-30 |
 | Local checks | Ruff, Pyright and 190 offline tests pass; 3 cloud or live tests are excluded. Terraform format, validation and 17 mocked tests pass, with the operator's settings file present | Checked 2026-12-06 |
 | AI safety rules | Reading a dummy secret file was refused. Approval prompts appeared for a push and a merge; other "ask first" rules were not tried one by one | Secret block checked 2026-11-28; prompts confirmed by the owner 2026-11-29 |
@@ -95,11 +95,6 @@ Each cloud step needs approval.
 ### Pipeline map
 
 - Link the [pipeline map](https://rm3006.github.io/orbital-pulse/pipeline-map.html) from the dashboard. The README links it already.
-
-### Next release publication
-
-This work changes the transformation code hash, so the next warehouse run builds a new
-candidate even if the source data is the same.
 
 ### Step 6
 
