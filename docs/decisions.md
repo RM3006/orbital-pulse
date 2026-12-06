@@ -112,6 +112,7 @@ Decided on 2026-11-28.
 | 080 | Keep the harness small: permission rules, a Ruff check after Python edits, a `/finish-step` skill run only by the user, and tests that compare documents with code | Add a piece only for a real need | For now: custom agents; extra rule files; a stop hook running the two-minute test suite (CI runs it); a hook that rewrites files |
 | 082 | Record maintenance work, such as this AI setup, in the roadmap without a new Step number (2026-11-29) | Numbered Steps are the product's release milestones | A new Step number |
 | 083 | Run `/finish-step` on the work branch before merging. If there is nothing to review, it asks which merge to compare with `main` as it was before (2026-11-29) | Document updates reach `main` in the same pull request as the work | Running it after merging as the normal flow, which needs a second pull request and can redeploy the app |
+| 092 | Keep a pipeline map, `docs/pipeline-map.html`, built from `docs/pipeline-map/map.json` with a copy of a shared kit (renderer, fonts, build and check scripts) that the owner's other data projects reuse. Its stamp is the date the map was last checked against the code (2026-12-06) | It is meant for visitors from the repository and the dashboard. The owner wants the same map, with the same design, in other projects. A commit cannot name its own ID, so a commit stamp would always be one commit behind | A page edited by hand for this project only; a stamp with a commit ID |
 
 ## Replaced and historical entries
 

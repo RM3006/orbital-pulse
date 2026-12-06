@@ -43,8 +43,9 @@ Command-line help works for every command: add `--help`.
 12. [Cloud pipeline](#cloud-pipeline)
 13. [Billing and spending limits](#billing-and-spending-limits)
 14. [Git and releases of code](#git-and-releases-of-code)
-15. [Data folder](#data-folder)
-16. [Troubleshooting and recovery](#troubleshooting-and-recovery)
+15. [Pipeline map](#pipeline-map)
+16. [Data folder](#data-folder)
+17. [Troubleshooting and recovery](#troubleshooting-and-recovery)
 
 ## First-time setup
 
@@ -1222,6 +1223,33 @@ Afterwards, run [Check the app](#check-the-app) and
 [Check which version is deployed](#check-which-version-is-deployed).
 
 Never commit credentials, `.env.local`, raw data, state, Terraform state or variable files.
+
+## Pipeline map
+
+[`docs/pipeline-map.html`](pipeline-map.html) is built from the files in
+[`docs/pipeline-map/`](pipeline-map/README.md). Edit only `map.json`; its format is in
+[`map-format.md`](pipeline-map/map-format.md). When the run changes, check the map against the
+code, edit `map.json`, set `checked` to today's date, then rebuild and check the page.
+
+Rebuild the page, **tested** 2026-12-06:
+
+```powershell
+uv run --no-sync python docs/pipeline-map/build.py docs/pipeline-map/map.json docs/pipeline-map.html
+```
+
+Expected: `Wrote docs\pipeline-map.html` with the number of boxes and lines. If `map.json` has
+a problem, it lists every problem and writes nothing.
+
+Check the page in Microsoft Edge, **tested** 2026-12-06. It opens every box, selects every
+line, tries both views, a link to a box, the phone layout and print, and saves screenshots and
+a PDF in the output folder:
+
+```powershell
+uv run --no-sync python docs/pipeline-map/check.py docs/pipeline-map.html --shots data/map-check
+```
+
+Expected: `All checks passed.` Then look at the screenshots for lines or outlines that cross
+boxes or labels.
 
 ## Data folder
 
