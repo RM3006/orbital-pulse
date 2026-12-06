@@ -922,12 +922,57 @@ Each execution:
 2. Collects when a refresh is due, in worker ticks of at most 8 requests each, under the
    shared limit of 15 requests per hour. It waits out a throttle for up to 25 minutes
    and stops after 6 ticks. When nothing is due it makes no request.
-3. After a complete refresh, builds a candidate if the validated inputs changed, and
-   publishes it when `pipeline_publish` is on.
+3. When the refresh is complete, or nothing was due, builds a candidate if the validated
+   inputs differ from those last handled, and publishes it when `pipeline_publish` is on.
+   The inputs include the transformation code hash, so a code change builds a new release
+   even with no new data.
 4. Saves the state and releases ownership. Only the current and previous copies are kept.
 
-The schedule is once a week. After a finished refresh the next one is due 6.5 days
-later, so the weekly run never arrives a minute early and skips a week. A refresh that
+### When a run collects
+
+The Scheduler job starts the pipeline every Sunday at 04:00 Paris time (03:00 UTC in winter,
+02:00 UTC in summer). Starting is not collecting. The saved worker state holds
+`next_action_at_utc`, and a run calls the source only when that moment has passed. Otherwise
+it makes no request.
+
+When a refresh finishes, the worker sets `next_action_at_utc` to the start of its last
+collection tick plus 7 days, and the pipeline then subtracts 12 hours (`EARLY` in
+`cloud_pipeline.py`). The next refresh is therefore due about 6.5 days later. A run that
+starts a few minutes late still finds it due, so the weekly run never skips a week. Left
+alone the cycle is stable: each Sunday run collects at about 03:01 UTC, the next refresh
+is due the following Saturday afternoon, and the next Sunday run collects again. Dates below
+are in UTC, in winter time.
+
+| Run | Collects? | Next refresh due | Status |
+|---|---|---|---|
+| Wed 2 Dec 2026, started by hand | Yes, refresh finished 21:19:42 | Wed 9 Dec 09:19:42 | Observed |
+| Sun 6 Dec | No: not due, so no source request | Unchanged, Wed 9 Dec 09:19:42 | Observed |
+| Sun 13 Dec | Yes, due since 9 Dec | About Sat 19 Dec, 15:00–16:00 | Expected |
+| Sun 20 Dec | Yes | About Sat 26 Dec, afternoon | Expected |
+| Sun 27 Dec | Yes | About Sat 2 Jan 2027, afternoon | Expected |
+
+A manual execution moves the cycle. The 2 December run, started on a Wednesday, finished
+a refresh only 3.5 days before the Sunday 6 December run, so that run found nothing due.
+Likewise, a manual execution on Wed 9 Dec at about 10:00, once the refresh is due, would
+collect and make the next refresh due about Tue 15 Dec at 22:00. Sunday 13 Dec would then
+make no request, and the next collecting scheduled run would be Sunday 20 Dec. The 9 Dec
+example is arithmetic, not a run. Start an execution by hand only when you accept that
+shift.
+
+A run that does not collect can still build and publish. On 6 Dec the data was the same
+as on 2 Dec, but the transformation code had changed, so the run published release
+`sla-release-v1-f9b94a148564fb22c4d116f2` in place of `sla-release-v1-dd2b69fcfbceebea1b9b9c40`.
+A release id is a hash that includes the dbt run, so any rebuild gives a new one. Compare
+`requests_total` and the dashboard's data date to tell whether new data arrived.
+
+**Tested** 2026-12-06. `CLOUD READ` The last log line of each execution prints the worker
+status, the next due time and the total source requests:
+
+```powershell
+gcloud logging read 'resource.type=cloud_run_job AND resource.labels.job_name=sla-pipeline AND jsonPayload.worker_status:*' --project $env:GCP_PROJECT_ID --freshness=7d --limit=3 --format="value(timestamp,jsonPayload.worker_status,jsonPayload.next_action_at_utc,jsonPayload.requests_total)"
+```
+
+A run that collected shows a higher `requests_total` than the run before it. A refresh that
 cannot finish inside the time budget ends as a failed execution and continues at the
 next run; start one by hand to continue sooner.
 
