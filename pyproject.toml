@@ -34,7 +34,6 @@ warehouse = [
     "google-cloud-bigquery>=3,<4",
     "google-auth-oauthlib>=1.2,<2",
 ]
-cloud-worker = ["google-cloud-bigquery>=3,<4"]
 app = [
     "dash>=3,<5",
     "gunicorn>=23,<24",
