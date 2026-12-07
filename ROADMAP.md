@@ -28,9 +28,11 @@ links it (decision 095). The dashboard's first page was made faster on 2026-12-0
 at most every four hours, and the data request no longer waits for a startup timer. Checked
 live on 2026-12-07: the server's first answer took 0.2 s instead of 1.3–2.0 s, and a
 first-time visitor saw the page text after about 0.8 s. On 2026-12-07 the five-minute health
-request was made to load the active release in the background (decision 098), so the first
-visitor after a restart, a redeploy or a new release should no longer wait 11–15 s. Not yet
-checked live.
+request was made to load the active release in the background (decision 098, pull request
+#16), so a visitor after a restart, a redeploy or a new release no longer waits 11–15 s for
+it. Checked live the same day, on the first visit after the redeploy and the next health
+request: the data answer took 0.2 s instead of 11.3 s, and the page text appeared after
+3.6 s instead of 14.7 s. Most of the 3.6 s was the first page request to the new server.
 
 ## Current state
 
