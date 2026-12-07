@@ -50,7 +50,7 @@ earlier records and not checked again against the live service.
 | BigQuery use | 0.60 GiB stored on 2026-11-30. On 2026-12-02 the project's queries billed 2.26 GiB, including both cloud runs and today's checks; November billed about 49 GiB | Checked 2026-12-02 |
 | BigQuery daily query limit | 31,457 MiB (0.03 TiB) per project per day. Applied through Terraform (`quota.tf`) on 2026-12-02 and read back in both Google views | Checked 2026-12-02 |
 | Cloud pipeline | Deployed with Terraform on 2026-12-02: job `sla-pipeline` (1 CPU, 4 GiB, 1-hour limit, no retries, publication on), the state dataset and the worker identity's access. The old job `sla-ll2-worker` was removed. The weekly schedule, Sunday 04:00 Paris time, is enabled; its first run was 2026-12-06 03:00 UTC and the next is 2026-12-13 03:00 UTC. The job's image was changed to the one built from the `v1.0.0` commit on 2026-12-07, and a plan without overrides then showed no changes | Checked 2026-12-07 |
-| First cloud runs | Execution 1 made 7 live API requests, archived them and saved the state, then stopped: the seed copy lacked every raw `manifest.json`, because my copy command skipped files by name. The state was repaired from the backup. Execution 2 finished the refresh, loaded 11 tables, ran dbt (108 tests passed), validated, retained and published in 6 minutes. The whole chain has not yet run in one clean execution | Run and checked 2026-12-02 |
+| First cloud runs | Execution 1 made 7 live API requests, archived them and saved the state, then stopped: the seed copy lacked every raw `manifest.json`, because the copy command skipped files by name. The state was repaired from the backup. Execution 2 finished the refresh, loaded 11 tables, ran dbt (108 tests passed), validated, retained and published in 6 minutes. The whole chain has not yet run in one clean execution | Run and checked 2026-12-02 |
 | First scheduled run | Execution `sla-pipeline-svh9h`, 2026-12-06 03:00–03:05 UTC, succeeded. No refresh was due, so it made no source request (`requests_total` stayed at 220). It rebuilt the 2 December data with the new code, then retained and published a release | Execution, log and active release checked 2026-12-06 |
 | Release 1.0.0 test run | Execution `sla-pipeline-vrjkr`, started by hand on 2026-12-07 12:48–12:54 UTC with the 1.0.0 image, succeeded. No refresh was due, so it made no source request (`requests_total` stayed at 220) and the next refresh stayed due 2026-12-09 09:19 UTC. It rebuilt the 2 December data with the 1.0.0 code, then retained and published a release | Execution, log and dashboard checked 2026-12-07 |
 | Production release | `sla-release-v1-adff6e3ac601934bbb79627b`, published 2026-12-07 12:54 UTC by the 1.0.0 test run, from the same data as `sla-release-v1-f9b94a148564fb22c4d116f2` (2026-12-06) and `sla-release-v1-dd2b69fcfbceebea1b9b9c40` (2026-12-02 21:24 UTC, 108 dbt tests). The later releases' test counts and the number of retained releases were not checked. A rollback has not been tried | Active release checked on the dashboard 2026-12-07; earlier details checked 2026-12-02 |
@@ -65,7 +65,7 @@ earlier records and not checked again against the live service.
 | CI Terraform job | In `ci.yml`: format, validation and 17 mocked tests on Linux, with no settings file or credentials. Every step passed on GitHub in pull request #9, and in a clean local copy | Checked 2026-12-04 |
 | Windows tasks `OrbitalPulse-LL2` and `OrbitalPulse-Warehouse` | Disabled. The cloud job replaces them | Checked 2026-11-30 |
 | Local checks | Ruff, Pyright and 196 offline tests pass; 3 cloud or live tests are excluded. Terraform format, validation and 17 mocked tests passed on 2026-12-06, with the operator's settings file present | Python checks checked 2026-12-07; Terraform checked 2026-12-06 |
-| AI safety rules | Reading a dummy secret file was refused. Approval prompts appeared for a push and a merge; other "ask first" rules were not tried one by one | Secret block checked 2026-11-28; prompts confirmed by the owner 2026-11-29 |
+| Claude Code safety rules | Claude Code refused to read a test secret file and asked before a push and a merge; the other ask-first rules were not tried one by one | Secret block checked 2026-11-28; prompts confirmed by the owner 2026-11-29 |
 
 The upcoming view covers 90 days from the data cut. It becomes less useful until a new
 release is published.
@@ -73,8 +73,6 @@ release is published.
 ## Next actions
 
 ### Schedule and release
-
-Each cloud or GitHub step needs approval.
 
 1. The scheduled run on Sunday 6 December and the 1.0.0 test run on 7 December found no
    refresh due and republished the same data with new code. The first scheduled refresh is

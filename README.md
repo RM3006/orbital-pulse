@@ -7,20 +7,21 @@ It runs on a free hosting plan and shows the date of the data it displays.
 
 Pipeline map: **[how the weekly run works, step by step](https://rm3006.github.io/orbital-pulse/pipeline-map.html)**.
 
-## Purpose and audience
+## About the project
 
-The project turns public, worldwide space-launch data into interactive visualizations.
+Orbital Pulse turns public records of orbital launch attempts worldwide into an interactive
+dashboard. It shows how many rockets fly each year and who flies them, how often launches
+succeed, where rockets launch from, and how often boosters land and fly again. It also lists
+the launches planned for the next 90 days.
 
-- **Curious visitors** should understand the overview quickly.
-- **Analysts** can filter and compare results.
-- **Technical reviewers** can trace each metric to its source, grain and quality checks.
+The records come from [Launch Library 2](https://thespacedevs.com/llapi), a
+community-maintained launch database, and go back to 1957, the year of the first orbital
+launch. Once a week, a pipeline in Google Cloud collects new records, checks them and
+updates the dashboard.
 
-It is also a demonstration of data engineering and analytics engineering: repeatable
-ingestion, modeling, testing and controlled publication. The project and its repository
-are called Orbital Pulse (`orbital-pulse`). Technical names keep the earlier project name:
-the Python distribution `space-launch-atlas`, the package `launch_atlas`, the BigQuery
-datasets `space_launch_atlas_*`, the `sla-` identities and release IDs, and the dashboard's
-address.
+The dashboard is for anyone curious about the space industry. Analysts can filter and
+compare providers, rockets and years. Technical readers can follow each number back to the
+source records and the checks it passed.
 
 ## What the dashboard shows
 
@@ -45,14 +46,16 @@ with measured match coverage between sources.
 **Out of scope:** live telemetry, satellite tracking, collision avoidance, complete missile
 or suborbital coverage, financial estimates and failure predictions.
 
-## Honest data
+## About the data
 
-- [Launch Library 2](https://thespacedevs.com/llapi) is community-maintained. It is not an
-  independently verified census.
-- Unknown values stay unknown, and incomplete extraction stays visible.
-- Raw responses are kept unchanged, so results can be replayed and checked.
-- Launches, booster flights, landings and schedule observations are counted separately.
-  Launch outcomes, landings, schedule movement and coverage are never merged into a score.
+- [Launch Library 2](https://thespacedevs.com/llapi) is community-maintained, so it is a
+  useful record but not an independently verified census.
+- Missing values are shown as unknown rather than guessed, and gaps in the data stay
+  visible.
+- Every response from the source is saved unchanged, so any result can be rebuilt and
+  checked.
+- Launches, booster flights, landings and schedule changes are counted separately. Each is
+  shown on its own, not combined into a single score.
 
 ## How it works
 
@@ -75,8 +78,13 @@ release stays active.
 **Stack:** Python 3.12, uv, httpx, Pydantic, Polars, SQLite, Parquet, BigQuery, dbt Core,
 Dagster, Plotly Dash with custom HTML/CSS, Terraform, Render and GitHub Actions.
 Google Cloud Scheduler sends the hosted app a health request. A Cloud Run job runs the whole
-path from the API to the dashboard once a week, on Sundays. The Google Cloud billing
-account is paid, and the project is designed to stay within the free monthly allowances.
+path from the API to the dashboard once a week, on Sundays. It is designed to stay within
+Google Cloud's free monthly allowances.
+
+**Names:** the project and its repository are called Orbital Pulse (`orbital-pulse`).
+Technical names keep the earlier project name: the Python distribution `space-launch-atlas`,
+the package `launch_atlas`, the BigQuery datasets `space_launch_atlas_*`, the `sla-`
+identities and release IDs, and the dashboard's address.
 
 ## Try it offline
 

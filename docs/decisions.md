@@ -1,12 +1,11 @@
 # Decisions
 
-The project's record of choices and their reasons. It holds no status and no run reports:
-status is in the [roadmap](../ROADMAP.md).
+The project's record of choices and their reasons. Current status is in the
+[roadmap](../ROADMAP.md).
 
-**Adding a decision:** use the next ID, say what was chosen, why, and what was rejected. If a
-newer decision replaces an older one, move the old ID to
-[Replaced and historical entries](#replaced-and-historical-entries). A dash means nothing was
-recorded; do not invent a reason afterwards.
+Each entry gives what was chosen, why, and what was rejected. A dash means no reason was
+recorded at the time. When a newer decision replaces an older one, the older ID moves to
+[Replaced and historical entries](#replaced-and-historical-entries).
 
 Decisions 001–076 were made from 2026-11-01 to 2026-11-23. Their earlier full wording,
 including dated run evidence, is in Git: `git show dcf762f:docs/decisions.md`.
@@ -20,7 +19,7 @@ including dated run evidence, is in Git: `git show dcf762f:docs/decisions.md`.
 | 096 | Rename the project's visible name to Orbital Pulse: the dashboard, documents, pipeline map, licence holder and the User-Agent sent to Launch Library 2. Code, cloud and dated-evidence names keep `space-launch-atlas`, `space_launch_atlas`, `launch_atlas` and `sla-`; this replaces the licence holder named in 081 (2026-12-06) | Owner's request. BigQuery datasets and the Render address cannot be renamed, only recreated, and stored release IDs contain `sla-` | Renaming code and cloud names too |
 | 023 | Satellite and spacecraft detail belongs to release 2 | It needs reviewed identifier and source coverage | — |
 | 024 | Call delivery milestones "Step" | Chosen with a consolidation into fewer documents; document layout is now decision 078 | Separate execution plans and guides |
-| 038 | Publish the code in the public `RM3006/orbital-pulse` repository | User request | — |
+| 038 | Publish the code in the public `RM3006/orbital-pulse` repository | Owner's request | — |
 | 081 | Keep the owner's name, personal email and credentials out of project files and source requests; the licence names "Space Launch Atlas contributors" (2026-11-28) | Owner's requirement; the repository is public | — |
 | 099 | Release 1 is code version 1.0.0: the package version, the `OrbitalPulse/1.0` User-Agent, and a `v1.0.0` Git tag with a GitHub release on the commit that merges this version into `main`. Tags follow `vMAJOR.MINOR.PATCH`. The pipeline image is rebuilt from that commit and tested by one manual run before the refresh falls due on 9 December. Release 1 is published before the first scheduled refresh on 13 December, so Step 4 stays open until that run (2026-12-07) | Owner's choice to release now. If that run fails, the release checks keep the last good data release active, and the fix becomes 1.0.1. The job's image predated the rename; a run before the refresh is due makes no source request and does not move the weekly refresh. The `v1` in data release IDs (`sla-release-v1-…`) is the ID format, not the code version | Waiting for the 13 December run before releasing; keeping the 4 December image for that run |
 
@@ -60,7 +59,7 @@ including dated run evidence, is in Git: `git show dcf762f:docs/decisions.md`.
 | ID | Decision | Why | Rejected |
 |---|---|---|---|
 | 027 | Keep warehouse libraries in an optional group; keep dbt Core below 1.12 | Version 1.12 selected an experimental parser whose build failed certificate checks | Weakening TLS checks |
-| 035 | Keep raw files local and load prepared Parquet straight into BigQuery | User chose local retention | Cloud Storage |
+| 035 | Keep raw files local and load prepared Parquet straight into BigQuery | The owner chose local retention | Cloud Storage |
 | 041 | Keep Dagster | A Windows stall was traced to a sandbox blocking local sockets, not to Dagster | — |
 | 042 | Copy reporting rows into retained tables before switching the active release | Allows safe publication and rollback; BigQuery transactions cannot create permanent tables | Rebuilding from changeable data |
 | 043 | Cap pipeline queries at 100 MB each, with 250 MB for the combined reader test | Enough for current data; this is not a monthly spending guarantee | — |
@@ -75,10 +74,10 @@ including dated run evidence, is in Git: `git show dcf762f:docs/decisions.md`.
 
 | ID | Decision | Why | Rejected |
 |---|---|---|---|
-| 068 | Build the dashboard with Plotly Dash and custom HTML/CSS, reading the active BigQuery release | User choice after trying Data Studio | Data Studio as the product |
+| 068 | Build the dashboard with Plotly Dash and custom HTML/CSS, reading the active BigQuery release | Owner's choice after trying Data Studio | Data Studio as the product |
 | 069 | Local dashboard uses a keyless, read-only identity through impersonation | The user login could not request a narrower scope | — |
-| 070–072 | Selectable comparison years, searchable outcomes, one booster at a time, upcoming windows in ascending order, and every located site on a single-world map. Behaviour is defined in code and tests | User reviews | Combined reuse filters (tried, then removed); a six-site map limit |
-| 073 | Host on Render's free plan | User choice; Render's keyless sign-in needs a paid plan | A paid plan |
+| 070–072 | Selectable comparison years, searchable outcomes, one booster at a time, upcoming windows in ascending order, and every located site on a single-world map. Behaviour is defined in code and tests | Owner's reviews | Combined reuse filters (tried, then removed); a six-site map limit |
+| 073 | Host on Render's free plan | Owner's choice; Render's keyless sign-in needs a paid plan | A paid plan |
 | 074 | The hosted app has its own read-only identity, with one key kept only in Render's secret storage; the key-creation restriction was restored afterwards | The free plan cannot use keyless sign-in | Storing the key anywhere else |
 | 095 | Publish the `docs/` folder of `main` with GitHub Pages, so the pipeline map has a public address linked from the README (2026-12-06) | GitHub shows an HTML file as source code. Pages is free for a public repository and needs no workflow; the other files in `docs/` are already public | A workflow that publishes only the map |
 | 076 | Use one Cloud Scheduler job for health requests, with the GitHub workflow disabled as standby | GitHub scheduled runs arrived hours apart | GitHub as the only scheduler |
@@ -89,17 +88,17 @@ including dated run evidence, is in Git: `git show dcf762f:docs/decisions.md`.
 
 | ID | Decision | Why | Rejected |
 |---|---|---|---|
-| 022 | Define infrastructure with Terraform | User request | OpenTofu, an earlier placeholder |
-| 085 | Use a paid billing account and stay within the free monthly allowances of every service used; ask before anything expected to cost money (2026-11-30) | The user upgraded the account so that services do not stop with the Free Trial | Staying on the Free Trial |
+| 022 | Define infrastructure with Terraform | Owner's request | OpenTofu, an earlier placeholder |
+| 085 | Use a paid billing account and stay within the free monthly allowances of every service used; anything expected to cost money needs the owner's approval first (2026-11-30) | The owner upgraded the account so that services do not stop with the Free Trial | Staying on the Free Trial |
 | 086 | Limit BigQuery queries to 0.03 TiB per project per day with a custom quota. First set through the API (2026-11-30); declared in Terraform from 2026-12-02 so that it can be redeployed | The default was 200 TiB a day on a paid account. The limit is above the busiest day seen (17.4 GiB), and 31 days stay under 1 TiB. Google calls custom quotas approximate | The default limit |
-| 087 | Run the path from the API to the dashboard as one scheduled Cloud Run job, with its saved state in a BigQuery dataset: one scheduled execution a week that repeats worker ticks (each at most 8 requests, 15 an hour overall) for at most 25 minutes of waiting, no retry or automatic takeover, a changed input built once, and publication and schedule off until a test run is reviewed (2026-11-30, schedule amended 2026-12-02) | User request for one run a week. An early version had three daily slots, which the user did not ask for. Repeating a failed build would use the query allowance. This ends the local-only retention in 035; Parquet still loads straight into BigQuery | Windows tasks; Cloud Storage; a separate identity per stage, which one job cannot use |
+| 087 | Run the path from the API to the dashboard as one scheduled Cloud Run job, with its saved state in a BigQuery dataset: one scheduled execution a week that repeats worker ticks (each at most 8 requests, 15 an hour overall) for at most 25 minutes of waiting, no retry or automatic takeover, a changed input built once, and publication and schedule off until a test run is reviewed (2026-11-30, schedule amended 2026-12-02) | Owner's request for one run a week. An early version had three daily slots, which the owner did not ask for. Repeating a failed build would use the query allowance. This ends the local-only retention in 035; Parquet still loads straight into BigQuery | Windows tasks; Cloud Storage; a separate identity per stage, which one job cannot use |
 | 093 | Apply Terraform to the existing project, with its state in a versioned Cloud Storage bucket in `europe-west1` that keeps the 10 newest older versions. The bucket is made with `gcloud`, outside Terraform (2026-12-06) | The state existed only on the owner's PC, with no copy elsewhere. Versions allow going back after a wrong apply, and the backend locks the state during an apply. The owner chose the EU region; it costs a fraction of a cent a month | A dated copy in OneDrive; a local copy moved by hand; `us-central1`, which is free but outside the EU |
 | 091 | Run Terraform format, validation and the mocked tests in CI, on Linux, in a clean checkout with no settings file or credentials (2026-12-04) | Only the operator's PC ran them, and its ignored settings file once changed the results | Relying on a local run before each merge |
 | 094 | Protect `main`: a pull request with passing Linux, Windows and Terraform checks is required, also for administrators, with no review approval (2026-12-06) | The public app redeploys from `main`, and a direct push could skip the checks | Requiring a review, which a single owner cannot give; leaving `main` open |
 | 089 | Email the owner when a pipeline execution fails or the scheduler cannot start it, using Cloud Monitoring. The address stays out of the repository (2026-12-02) | The owner wanted to know about a failed Sunday run, and nothing would have told them | Reading the log by hand; a private address in a public repository |
 | 090 | Keep the €5 monthly budget the owner made by hand, with alerts at 50%, 90%, 100% and 150% of actual spend, and describe it in Terraform as an optional resource to adopt by import (2026-12-02) | It already existed, so a second budget would only duplicate emails; Terraform records it for redeployment | Creating a new budget |
 | 088 | Build one pipeline image in two stages, leaving the uv cache and installer out of the final image, and keep only the current image (2026-11-30) | The job needs dbt and Dagster, and free image storage is 0.5 GiB | A collector-only image; keeping old images |
-| 034 | Use a Google Cloud CLI user login with the `cloud-platform` scope locally | The BigQuery-only scope failed before sign-in; the user approved the wider one | A separate desktop sign-in client, kept only as an unused fallback |
+| 034 | Use a Google Cloud CLI user login with the `cloud-platform` scope locally | The BigQuery-only scope failed before sign-in; the owner approved the wider one | A separate desktop sign-in client, kept only as an unused fallback |
 | 048 | Measure billed bytes before enabling any schedule | An hourly build would have exceeded the free query allowance | Hourly builds |
 | 058 | Scheduled publication needs a free-tier scope confirmation and a usage reserve | Allowances apply per billing account, while the check sees one project | Publishing on project figures alone |
 | 061 | Also store exact API responses in BigQuery, and keep local raw files and state | Adds a durable archive; cloud restore of the worker is not proven | Replacing local files |
@@ -115,7 +114,7 @@ Decided on 2026-11-28.
 | 077 | Use Claude only; `CLAUDE.md` replaced `AGENTS.md` | Codex is no longer used, and a parent `CLAUDE.md` stops `AGENTS.md` from loading by default | Keeping both through an import |
 | 078 | One home for each fact. The project brief is merged into the README; status lives in the roadmap; the infrastructure README, metric document and three mockup notes are removed | The same status appeared in up to eight files, with stale and conflicting statements | Renaming this log to `MEMORY.md`, which would clash with Claude's own memory index |
 | 079 | Metric and model definitions live in dbt: descriptions, documentation blocks and an exposure. The block file is `models/marts/docs.md` because dbt did not read one at its project root | Definitions sit beside the models, and dbt can build a documentation site | A formal dbt semantic layer for now: the dashboard reads marts directly, so those definitions would not drive its numbers |
-| 080 | Keep the harness small: permission rules, a Ruff check after Python edits, a `/finish-step` skill run only by the user, and tests that compare documents with code | Add a piece only for a real need | For now: custom agents; extra rule files; a stop hook running the two-minute test suite (CI runs it); a hook that rewrites files |
+| 080 | Keep the harness small: permission rules, a Ruff check after Python edits, a `/finish-step` skill run only by the owner, and tests that compare documents with code | Add a piece only for a real need | For now: custom agents; extra rule files; a stop hook running the two-minute test suite (CI runs it); a hook that rewrites files |
 | 082 | Record maintenance work, such as this AI setup, in the roadmap without a new Step number (2026-11-29) | Numbered Steps are the product's release milestones | A new Step number |
 | 083 | Run `/finish-step` on the work branch before merging. If there is nothing to review, it asks which merge to compare with `main` as it was before (2026-11-29) | Document updates reach `main` in the same pull request as the work | Running it after merging as the normal flow, which needs a second pull request and can redeploy the app |
 | 092 | Keep a pipeline map, `docs/pipeline-map.html`, built from `docs/pipeline-map/map.json` with a copy of a shared kit (renderer, fonts, build and check scripts) that the owner's other data projects reuse. Its stamp is the date the map was last checked against the code (2026-12-06) | It is meant for visitors from the repository and the dashboard. The owner wants the same map, with the same design, in other projects. A commit cannot name its own ID, so a commit stamp would always be one commit behind | A page edited by hand for this project only; a stamp with a commit ID |
