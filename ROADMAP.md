@@ -14,10 +14,11 @@ Git history: `git show dcf762f:ROADMAP.md`.
 | 2 | Full history and observed changes | Complete. Backfill 1957–2026 and full raw replay audit passed |
 | 3 | BigQuery warehouse and safe reporting releases | Complete. A production release is active |
 | 4 | Operating schedule | In progress. The cloud pipeline is deployed with a weekly schedule (Sunday 04:00 Paris time), failure alerts and a budget alert, and published releases on 2026-12-02 and, from its first scheduled run, on 2026-12-06. It is complete once the first scheduled refresh, on 13 December, runs cleanly in one execution |
-| 5 | Dashboard and portfolio | App is public. Longer operating checks are open |
+| 5 | Dashboard and portfolio | Complete. The app is public |
 | 6 | Satellite and spacecraft detail (release 2) | Planned |
 
-Steps 0 to 5 deliver release 1; Step 6 is release 2.
+Steps 0 to 5 deliver release 1; Step 6 is release 2. Release 1 is code version 1.0.0,
+released before Step 4 closes (decision 099).
 
 Maintenance outside the numbered Steps: the Claude Code setup and the documentation
 cleanup are complete and were merged into `main` on 2026-11-29. The interactive
@@ -28,9 +29,11 @@ links it (decision 095). The dashboard's first page was made faster on 2026-12-0
 at most every four hours, and the data request no longer waits for a startup timer. Checked
 live on 2026-12-07: the server's first answer took 0.2 s instead of 1.3–2.0 s, and a
 first-time visitor saw the page text after about 0.8 s. On 2026-12-07 the five-minute health
-request was made to load the active release in the background (decision 098), so the first
-visitor after a restart, a redeploy or a new release should no longer wait 11–15 s. Not yet
-checked live.
+request was made to load the active release in the background (decision 098, pull request
+#16), so a visitor after a restart, a redeploy or a new release no longer waits 11–15 s for
+it. Checked live the same day, on the first visit after the redeploy and the next health
+request: the data answer took 0.2 s instead of 11.3 s, and the page text appeared after
+3.6 s instead of 14.7 s. Most of the 3.6 s was the first page request to the new server.
 
 ## Current state
 
@@ -52,13 +55,13 @@ earlier records and not checked again against the live service.
 | Public app | Shows "Data as of 2 Dec 2026", 281 attempts so far in 2026, compared through 1 December. The reload button works | Checked 2026-12-02 |
 | Saved state and archive | Hosted state is unowned at completed slot 0, with two saved copies of about 88 MiB. The raw-response archive has 336 rows, 7 from the cloud run | Checked 2026-12-02 |
 | Local data and backup | Local data is at revision 223, schema 4, and now behind the cloud: keep it as a spare. `data/backups/2026-12-02-before-cloud/` holds 879 MiB; its files and database match the source (checked 2026-12-02) | Checked 2026-12-02 |
-| Pipeline image | The job runs `ll2-worker:pipeline-20261204-1613` (256 MB), built from `main` at `66e1ab0` (the merge of pull request #9). The image records that commit as `SOURCE_COMMIT`. It is the only image stored: the previous one, `pipeline-20261202-2310`, was deleted on 2026-12-05. Google may still report the old total until it clears deleted layers. The image ran successfully on 2026-12-06. It predates the rename to Orbital Pulse (decision 096), so the job still sends the old User-Agent until the image is rebuilt from a later `main`. It is kept for the 13 December run | Checked 2026-12-06 |
+| Pipeline image | The job runs `ll2-worker:pipeline-20261204-1613` (256 MB), built from `main` at `66e1ab0` (the merge of pull request #9). The image records that commit as `SOURCE_COMMIT`. It is the only image stored: the previous one, `pipeline-20261202-2310`, was deleted on 2026-12-05. Google may still report the old total until it clears deleted layers. The image ran successfully on 2026-12-06. It predates the rename to Orbital Pulse (decision 096), so the job still sends the old User-Agent until the image is rebuilt from a later `main`. It is to be replaced by an image built from the `v1.0.0` commit (next actions) | Checked 2026-12-06 |
 | Terraform state | In the versioned bucket `<project-id>-terraform-state` (`europe-west1`, public access blocked, 10 older versions kept), moved there on 2026-12-06 (decision 093). A plan right after the move showed no changes. The local state file is now empty; its last content stays in the local backup file as a spare | Checked 2026-12-06 |
 | Cloud Scheduler | Two jobs: the dashboard health request and the weekly pipeline run | Checked 2026-12-03 |
 | GitHub | Pull request #9 (`feat/cloud-pipeline`) is merged into `main` at `66e1ab0`. It carried the validator fix and all the cloud pipeline work. Its six checks, Linux, Windows and Terraform for the push and for the pull request, passed on 2026-12-04. Since 2026-12-06 `main` is protected (decision 094), the 13 merged work branches are deleted, and the About box links the live app with nine topics | Checked 2026-12-06 |
 | CI Terraform job | In `ci.yml`: format, validation and 17 mocked tests on Linux, with no settings file or credentials. Every step passed on GitHub in pull request #9, and in a clean local copy | Checked 2026-12-04 |
 | Windows tasks `OrbitalPulse-LL2` and `OrbitalPulse-Warehouse` | Disabled. The cloud job replaces them | Checked 2026-11-30 |
-| Local checks | Ruff, Pyright and 190 offline tests pass; 3 cloud or live tests are excluded. Terraform format, validation and 17 mocked tests pass, with the operator's settings file present | Checked 2026-12-06 |
+| Local checks | Ruff, Pyright and 196 offline tests pass; 3 cloud or live tests are excluded. Terraform format, validation and 17 mocked tests passed on 2026-12-06, with the operator's settings file present | Python checks checked 2026-12-07; Terraform checked 2026-12-06 |
 | AI safety rules | Reading a dummy secret file was refused. Approval prompts appeared for a push and a merge; other "ask first" rules were not tried one by one | Secret block checked 2026-11-28; prompts confirmed by the owner 2026-11-29 |
 
 The upcoming view covers 90 days from the data cut. It becomes less useful until a new
@@ -68,15 +71,22 @@ release is published.
 
 ### Schedule and release
 
-Each cloud step needs approval.
+Each cloud or GitHub step needs approval.
 
-1. The scheduled run on Sunday 6 December found no refresh due and republished the same
+1. Build the pipeline image from the commit that merges version 1.0.0 into `main`, point the
+   job at it ([Build the image](docs/operations.md#build-the-image)) and delete the old
+   image. Run the job once by hand before 2026-12-09 09:19 UTC: no refresh is due then, so
+   it makes no source request and does not move the 13 December refresh. It rebuilds the
+   2 December data with the 1.0.0 code and publishes a new release.
+2. Tag `v1.0.0` on that commit and publish its GitHub release
+   ([Tag a code release](docs/operations.md#tag-a-code-release), decision 099).
+3. The scheduled run on Sunday 6 December found no refresh due and republished the same
    data with the new code. The first scheduled refresh is Sunday 13 December, 11 days after
    the last. Step 4 closes when that run fetches new data, builds, validates and publishes
    in one clean execution, and the dashboard shows the new data date. Do not start a manual
    run before then: after 9 December it would refresh early and move the first scheduled
    refresh to 20 December.
-2. Try a release rollback once.
+4. Try a release rollback once.
 
 ### Open risks
 

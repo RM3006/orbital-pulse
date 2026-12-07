@@ -105,6 +105,7 @@ project's BigQuery data. The [operations guide](docs/operations.md) covers every
 |---|---|
 | [Architecture](ARCHITECTURE.md) | How does it work, and what are the trade-offs? |
 | [Roadmap](ROADMAP.md) | What is the current status, and what is next? |
+| [Releases](https://github.com/RM3006/orbital-pulse/releases) | Which versions were released, and what does each contain? |
 | [Pipeline map](https://rm3006.github.io/orbital-pulse/pipeline-map.html) | What happens in the weekly run, from the schedule to the dashboard? |
 | [Decisions](docs/decisions.md) | What was chosen, and why? |
 | [Operations](docs/operations.md) | How do I run, check, deploy and recover it? |

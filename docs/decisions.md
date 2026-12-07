@@ -22,6 +22,7 @@ including dated run evidence, is in Git: `git show dcf762f:docs/decisions.md`.
 | 024 | Call delivery milestones "Step" | Chosen with a consolidation into fewer documents; document layout is now decision 078 | Separate execution plans and guides |
 | 038 | Publish the code in the public `RM3006/orbital-pulse` repository | User request | — |
 | 081 | Keep the owner's name, personal email and credentials out of project files and source requests; the licence names "Space Launch Atlas contributors" (2026-11-28) | Owner's requirement; the repository is public | — |
+| 099 | Release 1 is code version 1.0.0: the package version, the `OrbitalPulse/1.0` User-Agent, and a `v1.0.0` Git tag with a GitHub release on the commit that merges this version into `main`. Tags follow `vMAJOR.MINOR.PATCH`. The pipeline image is rebuilt from that commit and tested by one manual run before the refresh falls due on 9 December. Release 1 is published before the first scheduled refresh on 13 December, so Step 4 stays open until that run (2026-12-07) | Owner's choice to release now. If that run fails, the release checks keep the last good data release active, and the fix becomes 1.0.1. The job's image predated the rename; a run before the refresh is due makes no source request and does not move the weekly refresh. The `v1` in data release IDs (`sla-release-v1-…`) is the ID format, not the code version | Waiting for the 13 December run before releasing; keeping the 4 December image for that run |
 
 ## Source and data rules
 
