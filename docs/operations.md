@@ -694,8 +694,8 @@ uv run --no-sync dbt debug --project-dir models --profiles-dir data/dbt/profiles
 
 ## Terraform
 
-Files are in `infra/terraform/`. State is a **local, ignored file**: back it up securely.
-Do not add a Cloud Storage backend.
+Files are in `infra/terraform/`. State is in a Cloud Storage bucket; see
+[Terraform state](#terraform-state).
 
 > **Warning: check every plan for deletions.** Optional resources default to **off**. If a
 > variable that created one is missing, the plan proposes to **delete** it, including the
@@ -792,7 +792,8 @@ what exists in the cloud, so review a plan before any apply.
 
 ### Initialize, plan and apply
 
-All steps here are **not run** in this review. Load the cloud settings first.
+`init`, `plan` and `apply` were **tested** on 2026-12-07; `import` was not run in this
+review. Load the cloud settings first.
 
 `DOWNLOADS` when providers are not installed. It also connects to the state bucket:
 
@@ -998,6 +999,7 @@ are in UTC, in winter time.
 |---|---|---|---|
 | Wed 2 Dec 2026, started by hand | Yes, refresh finished 21:19:42 | Wed 9 Dec 09:19:42 | Observed |
 | Sun 6 Dec | No: not due, so no source request | Unchanged, Wed 9 Dec 09:19:42 | Observed |
+| Mon 7 Dec, started by hand to test the 1.0.0 image | No: not due, so no source request | Unchanged, Wed 9 Dec 09:19:42 | Observed |
 | Sun 13 Dec | Yes, due since 9 Dec | About Sat 19 Dec, 15:00–16:00 | Expected |
 | Sun 20 Dec | Yes | About Sat 26 Dec, afternoon | Expected |
 | Sun 27 Dec | Yes | About Sat 2 Jan 2027, afternoon | Expected |
@@ -1029,7 +1031,7 @@ next run; start one by hand to continue sooner.
 
 ### Build the image
 
-**Tested** on 2026-11-30. `CHANGES` The script uploads an allowlist of source files to a
+**Tested** on 2026-11-30 and 2026-12-07. `CHANGES` The script uploads an allowlist of source files to a
 temporary private storage bucket, builds in Cloud Build, removes the bucket and prints the
 image address. The build fails if the job cannot load or dbt cannot parse. It records the
 commit only when the working tree has no uncommitted changes.
@@ -1039,10 +1041,22 @@ uv run --no-sync python scripts/cloud_build_worker.py --env-file '<settings-file
 ```
 
 Options: `--env-file` (default `.env.local`), `--tag`, `--max-wait-seconds`. If the build is
-still running when the wait ends, the bucket is kept and its name is printed. After a
-checked build, delete older images so that storage stays within the free 0.5 GiB. To use a
-new image, set `TF_VAR_worker_image_uri` to the printed address and apply; the job runs
-it from the next execution.
+still running when the wait ends, the bucket is kept and its name is printed. To use a new
+image, set `worker_image_uri` in `infra/terraform/pipeline.auto.tfvars.json` to the printed
+address, then plan and apply as in [Terraform](#terraform). A `TF_VAR_worker_image_uri`
+value has no effect while that file sets it. The job runs the new image from the next
+execution. Once it has run successfully, delete older images so that storage stays within
+the free 0.5 GiB. **Tested** 2026-12-07. `CLOUD READ` List the stored images:
+
+```powershell
+gcloud artifacts docker images list "europe-west1-docker.pkg.dev/$env:GCP_PROJECT_ID/space-launch-atlas/ll2-worker" --include-tags --format='value(tags,metadata.imageSizeBytes)'
+```
+
+`CHANGES` Delete an older image, which cannot be undone:
+
+```powershell
+gcloud artifacts docker images delete "europe-west1-docker.pkg.dev/$env:GCP_PROJECT_ID/space-launch-atlas/ll2-worker:<old-tag>" --delete-tags --quiet
+```
 
 ### Deploy for the first time
 
@@ -1362,7 +1376,7 @@ git log origin/main -1 --format='%H %s'
 ```
 
 `CHANGES` Create the tag and the public release page in one step. GitHub makes the tag, so it
-carries no local name or email. **Not run** yet:
+carries no local name or email. **Tested** 2026-12-07 for `v1.0.0`:
 
 ```powershell
 gh release create 'v<version>' --target '<full-commit-id>' --title 'Orbital Pulse <version>' --notes-file '<notes-file.md>'
