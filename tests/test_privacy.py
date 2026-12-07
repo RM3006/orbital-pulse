@@ -8,7 +8,7 @@ import pytest
 from launch_atlas.config import Settings
 
 ROOT = Path(__file__).parents[1]
-USER_AGENT = "OrbitalPulse/0.1 (local research)"
+USER_AGENT = "OrbitalPulse/1.0 (local research)"
 PERSONAL_MAIL = re.compile(
     r"[\w.+-]+@(?:gmail|googlemail|outlook|hotmail|live|yahoo|icloud|proton|protonmail)"
     r"\.[a-z]{2,}",

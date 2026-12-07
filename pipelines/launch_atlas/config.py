@@ -10,7 +10,7 @@ class Settings(BaseModel):
     mode: Literal["local"] = "local"
     base_url: str = "https://ll.thespacedevs.com/2.3.0/"
     data_dir: Path = Path("data")
-    user_agent: str = "OrbitalPulse/0.1 (local research)"
+    user_agent: str = "OrbitalPulse/1.0 (local research)"
     max_requests: int = Field(default=2, ge=1, le=8)
     page_size: int = Field(default=5, ge=1, le=100)
 
@@ -40,7 +40,7 @@ class Settings(BaseModel):
         values: dict[str, object] = {
             "base_url": os.getenv("LL2_BASE_URL", "https://ll.thespacedevs.com/2.3.0/"),
             "data_dir": os.getenv("LOCAL_DATA_DIR", "data"),
-            "user_agent": os.getenv("LL2_USER_AGENT", "OrbitalPulse/0.1 (local research)"),
+            "user_agent": os.getenv("LL2_USER_AGENT", "OrbitalPulse/1.0 (local research)"),
             "mode": os.getenv("LAUNCH_ATLAS_MODE", "local"),
         }
         values.update(overrides)

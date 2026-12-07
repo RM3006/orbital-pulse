@@ -1334,6 +1334,48 @@ Afterwards, run [Check the app](#check-the-app) and
 
 Never commit credentials, `.env.local`, raw data, state, Terraform state or variable files.
 
+### Tag a code release
+
+A code release is a Git tag `v<version>` with a GitHub release page, on the commit that
+merges that version into `main` (decision 099). In the release pull request, change the
+version together in `pyproject.toml`, the `space-launch-atlas` entry of `uv.lock`,
+`pipelines/launch_atlas/__init__.py`, and the default User-Agent in
+`pipelines/launch_atlas/config.py`, `.env.example` and `tests/test_privacy.py`. Then check
+that the lock file still matches, **tested** 2026-12-07:
+
+```powershell
+uv lock --check --offline
+```
+
+Expected: `Resolved <n> packages`, with no error. A changed `pyproject.toml` or `uv.lock`
+changes the transformation code hash, so the first run of an image built from it builds a
+new data release even with no new data.
+
+After the merge, find the merge commit:
+
+```powershell
+git fetch origin
+```
+
+```powershell
+git log origin/main -1 --format='%H %s'
+```
+
+`CHANGES` Create the tag and the public release page in one step. GitHub makes the tag, so it
+carries no local name or email. **Not run** yet:
+
+```powershell
+gh release create 'v<version>' --target '<full-commit-id>' --title 'Orbital Pulse <version>' --notes-file '<notes-file.md>'
+```
+
+Check that the tag points at the merge commit:
+
+```powershell
+git ls-remote --tags origin 'v<version>'
+```
+
+Expected: the full merge commit id, then `refs/tags/v<version>`.
+
 ## Pipeline map
 
 [`docs/pipeline-map.html`](pipeline-map.html) is built from the files in
