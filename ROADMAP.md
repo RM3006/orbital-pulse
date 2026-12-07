@@ -1,6 +1,6 @@
 # Roadmap
 
-Last updated: 2026-12-06.
+Last updated: 2026-12-07.
 
 This is the only place for current status and next actions. Earlier dated run reports are in
 Git history: `git show dcf762f:ROADMAP.md`.
@@ -23,7 +23,11 @@ Maintenance outside the numbered Steps: the Claude Code setup and the documentat
 cleanup are complete and were merged into `main` on 2026-11-29. The interactive
 [pipeline map](https://rm3006.github.io/orbital-pulse/pipeline-map.html) of the weekly run, built from `docs/pipeline-map/`, was
 added on 2026-12-06 (decision 092). GitHub Pages publishes it from `main`, and the README
-links it (decision 095).
+links it (decision 095). The dashboard's first page was made faster on 2026-12-06 (decision
+097, pull request #14): each release's pages are built once, the active release is checked
+at most every four hours, and the data request no longer waits for a startup timer. Checked
+live on 2026-12-07: the server's first answer took 0.2 s instead of 1.3–2.0 s, and a
+first-time visitor saw the page text after about 0.8 s.
 
 ## Current state
 
