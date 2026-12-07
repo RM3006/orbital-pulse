@@ -269,7 +269,8 @@ Open <http://127.0.0.1:8050>. For another port, add `--port 8051`. Stop with Ctr
 
 Expected: a connecting message, then five pages. Page views check for a new release at most
 every four hours; **Reload latest release** checks at once. It never refreshes source data or
-the warehouse. Check the process only:
+the warehouse. Check the process. Like a page view, this also starts loading the active
+release, in the background (decision 098):
 
 ```powershell
 curl.exe -s http://127.0.0.1:8050/healthz
@@ -847,9 +848,11 @@ curl.exe -s --max-time 90 https://space-launch-atlas.onrender.com/healthz
 
 Expected: `ok`. This proves only that the process is up. Also open the site and check that
 pages load and show the expected data date and release. A sleeping free instance can take
-a while to answer. A newly deployed one has to load its data again; on 2026-11-29 the first
-page took more than 10 seconds. A release published in the last four hours may not show yet:
-**Reload latest release** checks at once, for every later visitor too.
+a while to answer. A restarted or newly deployed one has to load its data again: the next
+health request, within five minutes, starts that load in the background (decision 098). A
+visitor who arrives first waits for it; on 2026-12-07 that took 14.7 s. A release published
+in the last four hours may not show yet: **Reload latest release** checks at once, for every
+later visitor too.
 
 ### Check which version is deployed
 
@@ -888,7 +891,11 @@ limits on hours, builds and bandwidth. Stop and review rather than enabling paid
 ### Health job
 
 The Terraform job `sla-render-keepalive` in `europe-west1` requests `/healthz` every five
-minutes. All commands are **not run**.
+minutes. Each request also loads the active release in the background if the app does not
+hold it yet, and checks for a new release at most every four hours (decision 098). After a
+failed background load, which Render's log shows as `Background edition load failed`, health
+requests wait four hours before trying again; visitors and **Reload latest release** still
+load on their own. All commands are **not run**.
 
 `CLOUD READ`
 

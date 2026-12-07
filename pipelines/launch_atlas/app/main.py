@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import logging
+from threading import Lock, Thread
+from time import monotonic
 from typing import Any
 
 from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 from dash.exceptions import PreventUpdate
 
 from launch_atlas.app import views
-from launch_atlas.app.data import EditionReader
+from launch_atlas.app.data import CHECK_INTERVAL_SECONDS, Edition, EditionReader
 from launch_atlas.app.model import Atlas
 
 LOGGER = logging.getLogger(__name__)
@@ -58,6 +60,18 @@ def create_app(reader: EditionReader | None = None) -> Dash:
         id="printed-launch-atlas",
     )
 
+    def current(force: bool = False) -> tuple[Edition, Atlas, list[Any]]:
+        edition = reader.latest(force=force)
+        # Pages depend only on the release, so each release is modelled and built once.
+        if edition.release_id not in pages:
+            model = models.setdefault(edition.release_id, Atlas(edition))
+            pages.setdefault(edition.release_id, views.workspace(model))
+        model, page = models[edition.release_id], pages[edition.release_id]
+        for release_id in set(models) - reader.held():
+            models.pop(release_id, None)  # Another request thread may have removed it.
+            pages.pop(release_id, None)
+        return edition, model, page
+
     @app.callback(
         Output("atlas-workspace", "children"),
         Output("atlas-edition", "data"),
@@ -69,15 +83,7 @@ def create_app(reader: EditionReader | None = None) -> Dash:
         try:
             # Dash calls this once when the page opens, with no click, so the request starts
             # without waiting. Only "Reload latest release" makes the reader ask BigQuery at once.
-            edition = reader.latest(force=bool(_clicks))
-            # Pages depend only on the release, so each release is modelled and built once.
-            if edition.release_id not in pages:
-                model = models.setdefault(edition.release_id, Atlas(edition))
-                pages.setdefault(edition.release_id, views.workspace(model))
-            model, page = models[edition.release_id], pages[edition.release_id]
-            for release_id in set(models) - reader.held():
-                models.pop(release_id, None)  # Another request thread may have removed it.
-                pages.pop(release_id, None)
+            edition, model, page = current(force=bool(_clicks))
             children = html.Div(page, key=f"{edition.release_id}-{_clicks or 0}")
             values = {
                 **DEFAULTS,
@@ -269,8 +275,31 @@ def create_app(reader: EditionReader | None = None) -> Dash:
         count, manifest = views.manifest(model, value)
         return count, manifest, title, note, chart
 
+    warming = Lock()
+    warm_failed_at: float | None = None
+
+    def warm() -> None:
+        nonlocal warm_failed_at
+        try:
+            current()
+            warm_failed_at = None
+        except Exception as exc:
+            # A failure after the query has run is billed; the wait below bounds the retries.
+            warm_failed_at = monotonic()
+            LOGGER.error("Background edition load failed (%s)", type(exc).__name__)
+        finally:
+            warming.release()
+
     @app.server.get("/healthz")
     def healthz() -> tuple[str, int]:
+        # The five-minute health ping loads the active release in the background, so the first
+        # visitor after a restart or a new release finds its pages built. The answer never waits
+        # for BigQuery: a slow or failed load must not fail Render's health check.
+        waiting = (
+            warm_failed_at is not None and monotonic() - warm_failed_at < CHECK_INTERVAL_SECONDS
+        )
+        if not waiting and warming.acquire(blocking=False):
+            Thread(target=warm, daemon=True).start()
         return "ok", 200
 
     return app

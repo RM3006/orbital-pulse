@@ -176,10 +176,28 @@ def edition() -> Edition:
 
 @pytest.fixture
 def clock(monkeypatch) -> list[float]:
-    """The reader's clock in seconds; tests move time by changing clock[0]."""
+    """The reader's and the app's clock in seconds; tests move time by changing clock[0]."""
     now = [0.0]
     monkeypatch.setattr("launch_atlas.app.data.monotonic", lambda: now[0])
+    monkeypatch.setattr("launch_atlas.app.main.monotonic", lambda: now[0])
     return now
+
+
+@pytest.fixture
+def pings(monkeypatch) -> list[Any]:
+    """Background loads started by /healthz. They run only when a test calls one."""
+    started: list[Any] = []
+
+    class Recorded:
+        def __init__(self, target, daemon):
+            assert daemon is True  # A load in progress must not keep the server from stopping.
+            self.target = target
+
+        def start(self):
+            started.append(self.target)
+
+    monkeypatch.setattr("launch_atlas.app.main.Thread", Recorded)
+    return started
 
 
 def test_outcomes_keep_entity_keys_missingness_and_classified_denominator(edition):
@@ -236,9 +254,10 @@ def test_zero_months_supported_gaps_and_booster_scope(edition):
     assert atlas.identifiable == 3
 
 
-def test_all_five_pages_construct_without_credentials(edition):
+def test_all_five_pages_construct_without_credentials(edition, pings):
     app = create_app()
     assert app.server.test_client().get("/healthz").status_code == 200
+    assert len(pings) == 1  # Started, never run: this test stays offline.
     nodes = workspace(Atlas(edition))
     chapters = nodes[2].children
     assert len(chapters) == 5
@@ -247,14 +266,18 @@ def test_all_five_pages_construct_without_credentials(edition):
     assert date_label("2026-11-14T01:30:00+02:00") == "13 Nov 2026"
 
 
-def test_hosted_reader_requires_an_explicit_secret_file(monkeypatch):
+def test_hosted_reader_requires_an_explicit_secret_file(monkeypatch, pings, caplog):
     monkeypatch.setenv("ATLAS_AUTH_MODE", "hosted")
     monkeypatch.delenv("GOOGLE_APPLICATION_CREDENTIALS", raising=False)
     monkeypatch.delenv("ATLAS_READER_SERVICE_ACCOUNT", raising=False)
     with pytest.raises(ValueError, match="Hosted BigQuery credentials are not configured"):
         local_client(AppSettings.from_env())
     # Render must be able to start and answer health checks before data auth succeeds.
-    assert create_app().server.test_client().get("/healthz").data == b"ok"
+    health = create_app().server.test_client()
+    assert health.get("/healthz").data == b"ok"
+    pings.pop()()  # The background load fails before any network call.
+    assert "Background edition load failed (ValueError)" in caplog.text
+    assert health.get("/healthz").data == b"ok"
 
 
 def test_hosted_reader_rejects_a_key_for_another_identity(monkeypatch):
@@ -446,6 +469,67 @@ def test_page_views_reuse_built_pages_until_the_release_changes(edition, clock, 
     assert reloaded[0].children is not first[0].children
     assert len(builds) == 2
     assert "Data as of 14 Nov 2026" in str(reloaded[0].children)
+
+
+def test_health_ping_builds_the_release_before_the_first_visitor(
+    edition, clock, pings, monkeypatch
+):
+    client = FakeClient(edition)
+    app = create_app(EditionReader(client=client))
+    callbacks = {
+        entry["callback"].__wrapped__.__name__: entry["callback"].__wrapped__
+        for entry in app.callback_map.values()
+        if "callback" in entry
+    }
+    builds: list[Atlas] = []
+    build = views.workspace
+
+    def counted(atlas: Atlas) -> list[Any]:
+        builds.append(atlas)
+        return build(atlas)
+
+    monkeypatch.setattr(views, "workspace", counted)
+    health = app.server.test_client()
+    assert health.get("/healthz").data == b"ok"
+    assert client.pointer_reads == 0  # The answer does not wait for BigQuery.
+    assert health.get("/healthz").data == b"ok"
+    assert len(pings) == 1  # A load in progress is not started twice.
+    pings.pop()()
+    assert (client.pointer_reads, len(client.queries), len(builds)) == (1, 2, 1)
+    # The first visitor gets the built page with no BigQuery request and no build.
+    assert callbacks["load_edition"](None)[1] == RID
+    assert (client.pointer_reads, len(client.queries), len(builds)) == (1, 2, 1)
+    # Later pings within four hours change nothing.
+    health.get("/healthz")
+    pings.pop()()
+    assert (client.pointer_reads, len(client.queries), len(builds)) == (1, 2, 1)
+    # After four hours a ping reads the pointer and loads a newly published release.
+    published = "sla-release-v1-" + "c" * 24
+    client.release = published
+    clock[0] += CHECK_INTERVAL_SECONDS
+    health.get("/healthz")
+    pings.pop()()
+    assert (client.pointer_reads, len(client.queries), len(builds)) == (2, 4, 2)
+    assert callbacks["load_edition"](None)[1] == published
+    assert (client.pointer_reads, len(client.queries), len(builds)) == (2, 4, 2)
+
+
+def test_failed_background_load_waits_four_hours_before_the_next_try(edition, clock, pings, caplog):
+    client = FakeClient(edition)
+    client.release = "not-a-release"
+    health = create_app(EditionReader(client=client)).server.test_client()
+    assert health.get("/healthz").data == b"ok"
+    pings.pop()()
+    assert "Background edition load failed (ValueError)" in caplog.text
+    assert "unique active" not in caplog.text  # Only the exception type is logged.
+    client.release = RID
+    clock[0] += CHECK_INTERVAL_SECONDS - 1
+    assert health.get("/healthz").data == b"ok"
+    assert pings == []  # Retrying every five minutes could bill a query each time.
+    clock[0] += 1
+    health.get("/healthz")
+    pings.pop()()
+    assert (client.pointer_reads, len(client.queries)) == (2, 2)
 
 
 def test_page_open_requests_the_edition_without_a_timer(edition):

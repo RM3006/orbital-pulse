@@ -27,7 +27,10 @@ links it (decision 095). The dashboard's first page was made faster on 2026-12-0
 097, pull request #14): each release's pages are built once, the active release is checked
 at most every four hours, and the data request no longer waits for a startup timer. Checked
 live on 2026-12-07: the server's first answer took 0.2 s instead of 1.3–2.0 s, and a
-first-time visitor saw the page text after about 0.8 s.
+first-time visitor saw the page text after about 0.8 s. On 2026-12-07 the five-minute health
+request was made to load the active release in the background (decision 098), so the first
+visitor after a restart, a redeploy or a new release should no longer wait 11–15 s. Not yet
+checked live.
 
 ## Current state
 
