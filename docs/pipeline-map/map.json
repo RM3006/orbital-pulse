@@ -3,7 +3,7 @@
   "eyebrow": "Orbital Pulse",
   "subtitle": "The weekly run, from the Cloud Scheduler trigger to the public dashboard on Render.",
   "description": "Interactive map of the Orbital Pulse weekly pipeline, from Cloud Scheduler to the dashboard on Render.",
-  "checked": "2026-12-06",
+  "checked": "2026-12-07",
   "dataLabel": "BigQuery dataset",
   "legend": {"data": "Data: BigQuery dataset or outside API"},
   "views": [
@@ -79,7 +79,7 @@
     {"from": "save", "to": "state_c", "kind": "data", "showIn": ["new-data"]},
     {"from": "reporting", "to": "app", "kind": "data", "label": "pointer, manifest, 11 tables", "labelAlways": true, "route": {"depth": 28, "shift": -18}, "showIn": []},
     {"from": "source_tables", "to": "app", "kind": "data", "label": "launch names", "labelAlways": true, "route": {"depth": 50, "shift": 18}, "showIn": []},
-    {"from": "ping", "to": "app", "kind": "call", "note": "GET /healthz every five minutes", "kindLabel": "HTTP call", "showIn": []}
+    {"from": "ping", "to": "app", "kind": "call", "note": "GET /healthz every five minutes; starts a background load", "kindLabel": "HTTP call", "showIn": []}
   ],
   "groups": [
     {"label": "Google Cloud Platform (GCP)", "nodes": ["scheduler", "job", "restore", "ll2", "raw", "merge", "export", "progress", "pin", "decide", "stop", "exit", "guard", "load", "dbt", "validate", "retain", "activate", "save", "exit_ok", "exit_fail", "ping", "state", "source_raw", "state_a", "source_tables", "scratch", "reporting", "state_c"], "pad": {"wide": [36, 64, 84], "phone": [30, 24, 24]}, "showIn": "all"},
@@ -584,10 +584,10 @@
         "Render (free plan)",
         "GitHub Actions"
       ],
-      "what": "The dashboard never writes to BigQuery. When a visitor opens it, or presses Reload latest release, it loads whatever release the pointer names.",
+      "what": "The dashboard never writes to BigQuery. It loads whatever release the pointer names and builds its pages once. It checks the pointer at most every four hours; Reload latest release checks at once.",
       "facts": [
         "It reads the `active_release` pointer and the release manifest (no query scan), checks that they name one validated, non-preview release, then runs one SELECT over the 11 retained tables it uses, plus the launch names of that snapshot. A dry run comes first and the query is capped at 250 MB.",
-        "It rejects the load if row counts differ from the manifest or rows come from mixed snapshots. Up to 8 releases are kept in memory.",
+        "It rejects the load if row counts differ from the manifest or rows come from mixed snapshots. Two releases are kept in memory, with their built pages.",
         "Five pages: Overview, Providers and vehicles, Spaceports, Reuse and landings, Upcoming and coverage.",
         "It signs in as `sla-render-reader` with a read-only scope. The key file is a Render secret.",
         "`render.yaml`: Python web service in Frankfurt, one Gunicorn worker with four threads, health path `/healthz`. It deploys automatically once the GitHub checks pass."
@@ -609,7 +609,7 @@
       "what": "Render’s free plan sleeps without traffic. A Cloud Scheduler job requests `/healthz` every five minutes.",
       "facts": [
         "Job `sla-render-keepalive` runs at minutes 4, 9, 14 and so on of every hour (UTC), with one retry.",
-        "`/healthz` returns `ok` and does no BigQuery work. A successful ping proves only that the process is up.",
+        "`/healthz` returns `ok` at once and starts loading the active release in the background, so the first visitor after a restart or a new release finds the pages built. Most pings find the release held and do no BigQuery work. After a failed load, pings wait four hours before trying again (decision 098). A successful ping proves only that the process is up.",
         "This job is independent of the weekly pipeline.",
         "A GitHub Actions workflow can send the same request. It is kept disabled as a standby, because GitHub’s scheduled runs arrived hours apart (decision 076 in `docs/decisions.md`)."
       ],
