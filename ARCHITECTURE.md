@@ -245,7 +245,7 @@ Terraform state is in a versioned Cloud Storage bucket created outside Terraform
 | Cloud Monitoring and Cloud Billing | Email when an execution fails or the scheduler cannot start it; a monthly budget alert. Neither stops spending |
 | GitHub Actions `ci.yml` | Ruff, Pyright, offline tests (including `dbt parse`), CLI check and wheel build on Linux and Windows. A separate Linux job runs Terraform format, validation and the mocked tests in a clean checkout. No job has cloud credentials |
 | GitHub Actions `render-keepalive.yml` | Standby health request, run only when a repository variable enables it |
-| Windows tasks | The earlier local schedules for the worker and the guarded warehouse check, now disabled. Do not run them while the cloud holds the live state |
+| Windows tasks | The earlier local schedules for the worker and the guarded warehouse check, now disabled. Running them alongside the cloud job would spend the shared request allowance twice and let two copies of the state drift apart |
 
 The guarded warehouse check publishes only a new, complete snapshot. It first requires the
 free-tier scope confirmation and room under the monthly BigQuery allowances, keeping

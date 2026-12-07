@@ -46,14 +46,16 @@ with measured match coverage between sources.
 **Out of scope:** live telemetry, satellite tracking, collision avoidance, complete missile
 or suborbital coverage, financial estimates and failure predictions.
 
-## Honest data
+## About the data
 
-- [Launch Library 2](https://thespacedevs.com/llapi) is community-maintained. It is not an
-  independently verified census.
-- Unknown values stay unknown, and incomplete extraction stays visible.
-- Raw responses are kept unchanged, so results can be replayed and checked.
-- Launches, booster flights, landings and schedule observations are counted separately.
-  Launch outcomes, landings, schedule movement and coverage are never merged into a score.
+- [Launch Library 2](https://thespacedevs.com/llapi) is community-maintained, so it is a
+  useful record but not an independently verified census.
+- Missing values are shown as unknown rather than guessed, and gaps in the data stay
+  visible.
+- Every response from the source is saved unchanged, so any result can be rebuilt and
+  checked.
+- Launches, booster flights, landings and schedule changes are counted separately. Each is
+  shown on its own, not combined into a single score.
 
 ## How it works
 
@@ -76,8 +78,8 @@ release stays active.
 **Stack:** Python 3.12, uv, httpx, Pydantic, Polars, SQLite, Parquet, BigQuery, dbt Core,
 Dagster, Plotly Dash with custom HTML/CSS, Terraform, Render and GitHub Actions.
 Google Cloud Scheduler sends the hosted app a health request. A Cloud Run job runs the whole
-path from the API to the dashboard once a week, on Sundays. The Google Cloud billing
-account is paid, and the project is designed to stay within the free monthly allowances.
+path from the API to the dashboard once a week, on Sundays. It is designed to stay within
+Google Cloud's free monthly allowances.
 
 **Names:** the project and its repository are called Orbital Pulse (`orbital-pulse`).
 Technical names keep the earlier project name: the Python distribution `space-launch-atlas`,
