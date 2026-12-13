@@ -35,12 +35,14 @@ source records and the checks it passed.
 
 ## Scope
 
-**Release 1 (live): launch analytics.** Launch activity from 1957, with comparisons focused
-on 2000 onward; launch outcomes; spaceports; reuse and landings where the source records
-them; and a 90-day upcoming view that keeps the source's date precision.
+**Release 1 (live and complete): launch analytics.** Launch activity from 1957, with
+comparisons focused on 2000 onward; launch outcomes; spaceports; reuse and landings where
+the source records them; and a 90-day upcoming view that keeps the source's date precision.
+Version 1.0.0 was validated on 13 December 2026, when the first scheduled data refresh ran
+from the source to the dashboard without help.
 
-**Release 2 (planned): satellites and spacecraft.** Payload, mission and object details,
-with measured match coverage between sources.
+**Release 2 (planned, not started): satellites and spacecraft.** Payload, mission and object
+details, with measured match coverage between sources.
 [GCAT](https://planet4589.org/space/gcat/index.html) is the intended first extra source.
 
 **Out of scope:** live telemetry, satellite tracking, collision avoidance, complete missile

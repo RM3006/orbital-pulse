@@ -1000,17 +1000,15 @@ are in UTC, in winter time.
 | Wed 2 Dec 2026, started by hand | Yes, refresh finished 21:19:42 | Wed 9 Dec 09:19:42 | Observed |
 | Sun 6 Dec | No: not due, so no source request | Unchanged, Wed 9 Dec 09:19:42 | Observed |
 | Mon 7 Dec, started by hand to test the 1.0.0 image | No: not due, so no source request | Unchanged, Wed 9 Dec 09:19:42 | Observed |
-| Sun 13 Dec | Yes, due since 9 Dec | About Sat 19 Dec, 15:00–16:00 | Expected |
+| Sun 13 Dec | Yes, due since 9 Dec: 8 requests, one of them a retry after a timeout | Sat 19 Dec 15:01:25 | Observed |
 | Sun 20 Dec | Yes | About Sat 26 Dec, afternoon | Expected |
 | Sun 27 Dec | Yes | About Sat 2 Jan 2027, afternoon | Expected |
 
 A manual execution moves the cycle. The 2 December run, started on a Wednesday, finished
 a refresh only 3.5 days before the Sunday 6 December run, so that run found nothing due.
-Likewise, a manual execution on Wed 9 Dec at about 10:00, once the refresh is due, would
-collect and make the next refresh due about Tue 15 Dec at 22:00. Sunday 13 Dec would then
-make no request, and the next collecting scheduled run would be Sunday 20 Dec. The 9 Dec
-example is arithmetic, not a run. Start an execution by hand only when you accept that
-shift.
+In the same way, a manual execution made once a refresh is due collects at once and moves
+the due date, and the next Sunday run may then find nothing due. Start an execution by hand
+only when you accept that shift.
 
 A run that does not collect can still build and publish. On 6 Dec the data was the same
 as on 2 Dec, but the transformation code had changed, so the run published release
