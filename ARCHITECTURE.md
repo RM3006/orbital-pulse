@@ -71,8 +71,9 @@ Paths without a folder prefix are under `pipelines/launch_atlas/`.
 - Each response body is saved before parsing, gzipped, with a SHA-256 of the original
   bytes. A run manifest records every attempt, its timing and its status.
 - `429` stores the wait time and pauses. `500`, `502`, `503` and `504` get at most three
-  attempts; a wait over five seconds pauses the run for later. Three consecutive failures
-  block further requests until someone investigates.
+  attempts; a wait over five seconds pauses the run for later. A transport error, including
+  a 45-second timeout, is also tried at most three times. Every attempt counts toward the
+  limit. Three consecutive failures block further requests until someone investigates.
 - A run is complete only when pagination ends. Pagination that cycles, moves backwards or
   changes the query is rejected.
 
