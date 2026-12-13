@@ -1,7 +1,7 @@
 {
   "title": "Orbital Pulse Pipeline Map",
   "eyebrow": "Orbital Pulse",
-  "subtitle": "The weekly run, from the Cloud Scheduler trigger to the public dashboard on Render.",
+  "subtitle": "The weekly run, from the Cloud Scheduler trigger to the dashboard on Render.",
   "description": "Interactive map of the Orbital Pulse weekly pipeline, from Cloud Scheduler to the dashboard on Render.",
   "checked": "2026-12-07",
   "dataLabel": "BigQuery dataset",
