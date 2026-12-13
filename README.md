@@ -7,6 +7,10 @@ It runs on a free hosting plan and shows the date of the data it displays.
 
 Pipeline map: **[how the weekly run works, step by step](https://rm3006.github.io/orbital-pulse/pipeline-map.html)**.
 
+*Screenshot of the Render app first page*
+
+![Overview page of the Orbital Pulse dashboard: launch attempts by year and by provider](docs/images/dashboard-overview.png)
+
 ## About the project
 
 Orbital Pulse turns public records of orbital launch attempts worldwide into an interactive
